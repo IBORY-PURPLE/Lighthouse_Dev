@@ -415,11 +415,12 @@ test.describe("/live 음성 도우미 화면", () => {
     const live = await openLive(page);
     await page.goto("/live?ui=minimal");
     await expect(surface(page)).toHaveAttribute("data-live-ui", "minimal");
-    // 단추는 메인 단추 하나, 링크·체크 상자·입력 칸·대화 기록은 없다. 제목은 낭독기용으로만 있다.
+    // 단추는 메인 단추 하나, 링크·체크 상자·입력 칸·대화 기록·제목은 없다(숨은 제목도 VoiceOver가 먼저 읽어 뺐다).
     await expect(surface(page).getByRole("button")).toHaveCount(1);
     await expect(page.getByRole("button", { name: BUTTONS.start, exact: true })).toBeVisible();
     await expect(surface(page).locator("a, input, textarea, [role=log]")).toHaveCount(0);
-    await expect(surface(page).getByRole("heading", { level: 1, name: "음성 도우미" })).toHaveCount(1);
+    await expect(surface(page).getByRole("heading")).toHaveCount(0);
+    await expect(page).toHaveTitle("음성 도우미 - LightHouse");
 
     // 대화 중에도 단추는 하나뿐이다.
     await startAndListen(page);

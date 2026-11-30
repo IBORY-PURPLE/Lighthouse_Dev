@@ -720,8 +720,8 @@ export function LiveConversation({ full = false, remoteVoice = false }: { full?:
         if (!(e.target instanceof Element && e.target.closest("textarea,input"))) e.preventDefault();
       }}
     >
-      {/* 제목은 메인 단추만 남긴 화면에서도 낭독기용으로 둔다(화면에는 보이지 않는다). */}
-      <h1 className={full ? styles.title : styles.srOnly}>음성 도우미</h1>
+      {/* 메인 단추만 남긴 화면에는 제목을 두지 않는다. 숨은 제목을 VoiceOver가 먼저 읽어 첫 안내와 겹쳤다(2026-11-30 이용자 요청). 탭 제목은 그대로 '음성 도우미 - LightHouse'다. */}
+      {full ? <h1 className={styles.title}>음성 도우미</h1> : null}
       {full ? (
         <>
           <p className={styles.intro}>{LIVE_INTRO}</p>
