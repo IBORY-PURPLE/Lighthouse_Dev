@@ -54,12 +54,10 @@ const errorOf = async (response: Response) =>
   ((await response.json()) as { error: string }).error;
 
 describe("운영 음성 화면의 진입점", () => {
-  it("홈과 구매 요청 목록에서 안내를 거쳐 /live로 이동하고 PWA를 연다", () => {
+  it("홈과 구매 요청 목록에서 상품 요청 페이지와 PWA를 연다", () => {
     const home = readFileSync(path.join(ROOT, "web/public/voice/index.html"), "utf8");
-    const guide = readFileSync(path.join(ROOT, "web/public/voice/request.html"), "utf8");
     const requests = readFileSync(path.join(ROOT, "web/public/voice/requests.js"), "utf8");
     expect(home.match(/<a [^>]*href="\/request"/g)).toHaveLength(2);
-    expect(guide).toContain('<a class="guide-start" href="/live">질문 시작하기</a>');
     expect(home).toContain('<link rel="manifest" href="/manifest.webmanifest">');
     expect(requests).not.toContain("/api/voice/chat");
   });
