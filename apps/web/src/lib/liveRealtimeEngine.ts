@@ -7,6 +7,7 @@ import {
   type EngineOp, type RealtimeAction, type RealtimeResult, type RealtimeTracker,
 } from "@/lib/liveRealtimeEvents";
 import { REALTIME_OPEN_TIMEOUT_MS, REALTIME_TURN_MAX_MS } from "@/lib/liveTiming";
+import { createRealtimeSpeech } from "@/lib/liveRealtimeSpeech";
 
 const DISCONNECT_GRACE_MS = 5_000;   // disconnected가 이만큼 이어지면 끊긴 것으로 본다(6.3절 8번)
 const CALL_PATH = "/api/live/call";
@@ -45,6 +46,7 @@ export function createRealtimeEngine(deps: RealtimeEngineDeps = {}): LiveEngine 
   let disconnectTimer: ReturnType<typeof setTimeout> | null = null;
   let transcriptTimer: ReturnType<typeof setTimeout> | null = null;
   let turnCapTimer: ReturnType<typeof setTimeout> | null = null;
+  const speech = createRealtimeSpeech(send);
 
   function emit(e: EngineEvent): void {
     for (const l of [...listeners]) {
@@ -67,6 +69,7 @@ export function createRealtimeEngine(deps: RealtimeEngineDeps = {}): LiveEngine 
   function close(): void {
     if (closed) return;
     closed = true;
+    speech.dispose();
     clearTimers();
     if (abortSignal && abortListener) abortSignal.removeEventListener("abort", abortListener);
     abortListener = null;
@@ -160,7 +163,7 @@ export function createRealtimeEngine(deps: RealtimeEngineDeps = {}): LiveEngine 
     } catch {
       return;
     }
-    applyResult(realtimeStep(tracker, parsed));
+    if (!speech.receive(parsed)) applyResult(realtimeStep(tracker, parsed));
   }
 
   /** 연결 단계를 지나기 전의 끊김은 connect, 지난 뒤는 network로 센다. */
@@ -298,6 +301,14 @@ export function createRealtimeEngine(deps: RealtimeEngineDeps = {}): LiveEngine 
     cancelListen: (discard) => applyOp({ op: "cancelListen", discard }),
     respond: (turn) => applyOp({ op: "respond", text: turn.text, source: turn.source }),
     cancelResponse: () => applyOp({ op: "cancelResponse" }),
+    speakScript(text, exact, onEnd) {
+      if (!ready || closed || dc?.readyState !== "open" || speech.busy ||
+        tracker.responseActive || tracker.audioPlaying || tracker.turnsSent >= tracker.maxTurns) return false;
+      tracker = { ...tracker, turnsSent: tracker.turnsSent + 1 };
+      speech.start(text, exact, onEnd);
+      return true;
+    },
+    cancelScript: () => speech.cancel(),
     toolResult: (id, output, respond) => applyOp({ op: "toolResult", callId: id, output, respond }),
     setRate: (rate) => applyOp({ op: "setRate", rate }),
     close,

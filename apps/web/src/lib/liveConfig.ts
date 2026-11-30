@@ -22,7 +22,7 @@ export function realtimeGate(): RealtimeGate {
   return { ok: true };
 }
 
-export const LIVE_REALTIME_MODEL_DEFAULT = "gpt-realtime-2.1-mini";
+export const LIVE_REALTIME_MODEL_DEFAULT = "gpt-realtime-2.1";
 export const LIVE_VOICE = "marin";
 export const LIVE_WARN_BEFORE_SEC = 60;
 /** 한 통화에서 보낼 수 있는 response.create 수. */
@@ -93,10 +93,10 @@ export function liveAskName(): boolean {
   return process.env.LIVE_ASK_NAME?.trim().toLowerCase() === "on";
 }
 
-/** LIVE_REALTIME_REASONING, 기본 "minimal". "off"면 null(필드를 뺀다). */
+/** LIVE_REALTIME_REASONING, 기본 "low". "off"면 필드를 뺀다. */
 export function liveReasoningEffort(): string | null {
   const value = process.env.LIVE_REALTIME_REASONING?.trim();
-  if (!value) return "minimal";
+  if (!value) return "low";
   return value.toLowerCase() === "off" ? null : value;
 }
 

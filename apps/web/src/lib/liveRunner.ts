@@ -295,26 +295,43 @@ export function createLiveRunner(deps: LiveRunnerDeps, initial: LiveState): Live
   function speak(id: string, text: string): void {
     clearEntry(announceEnd);
     announceEnd = null;
+    current?.engine.cancelScript?.();
     deps.earcons.stopWait();
-    deps.setAudioSession("playback");
     speakingId = id;
+    const engine = current?.engine;
+    const done = (endedId: string, failed?: boolean) => {
+      if (speakingId === endedId) speakingId = null;
+      if (pulseWanted && speakingId === null) startPulse();
+      dispatch(failed ? { type: "SPEAK_END", id: endedId, failed: true } : { type: "SPEAK_END", id: endedId });
+    };
+    const speakLocally = () => {
+      deps.setAudioSession("playback");
+      try {
+        deps.speaker.speak(id, text, done);
+      } catch {
+        done(id, true);
+      }
+    };
     try {
-      deps.speaker.speak(id, text, (endedId, failed) => {
-        if (speakingId === endedId) speakingId = null;
-        if (pulseWanted && speakingId === null) startPulse();
-        dispatch(failed ? { type: "SPEAK_END", id: endedId, failed: true } : { type: "SPEAK_END", id: endedId });
-      });
+      if (state.remoteVoice && engine?.speakScript) {
+        deps.setAudioSession("auto");
+        const exact = id.startsWith("confirm") || id.startsWith("registered");
+        if (engine.speakScript(text, exact, (success) => {
+          if (success) done(id);
+          else speakLocally();
+        })) return;
+      }
     } catch {
-      // 읽기를 시작하지 못했다. 읽지 못한 것으로 알린다(상태 기계가 화면 낭독기 알림으로 대신 전한다).
-      speakingId = null;
-      dispatch({ type: "SPEAK_END", id, failed: true });
+      // 원격 재생을 시작하지 못하면 안내를 기기 음성으로 이어간다.
     }
+    speakLocally();
   }
 
   function stopSpeaking(): void {
     clearEntry(announceEnd);
     announceEnd = null;
     speakingId = null;
+    current?.engine.cancelScript?.();
     try {
       deps.speaker.stop();
     } catch {

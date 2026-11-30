@@ -101,10 +101,12 @@ export interface LiveState {
   parts: string[];                    // '다음' 방식에서 아직 AI에게 넘기지 않고 모아 둔 이용자 말
   manualSubmit: boolean;              // 큰 단추로 넘기기를 눌렀다. 다음에 오는 차례 끝(또는 말 없음)에서 모은 말을 넘긴다
   manualTold: boolean;                // 이 페이지에서 '다음' 방식 안내를 읽었다
+  remoteVoice: boolean;
+  openingGuide: boolean;
 }
 
 export type LiveEvent =
-  | { type: "CONFIG"; realtime: boolean; advance?: "manual" }   // /api/live/config 응답. advance가 없으면 저절로 넘긴다
+  | { type: "CONFIG"; realtime: boolean; remoteVoice?: boolean; advance?: "manual" }   // /api/live/config 응답. advance가 없으면 저절로 넘긴다
   | { type: "START" }
   | EngineEvent                                        // 6절
   | { type: "MIC_READY" } | { type: "MIC_DENIED" }     // Realtime용 마이크 요청 결과(실행기가 넣는다)
@@ -163,13 +165,13 @@ const MANUAL_MORE_GUARD_MS = 30_000;
 const DEFAULT_RETRY_AFTER_MS = 3_000;
 
 export function createInitialLive(o: {
-  cid: string; visit: "first" | "returning"; tts: boolean; speechAvailable: boolean;
+  cid: string; visit: "first" | "returning"; tts: boolean; speechAvailable: boolean; remoteVoice?: boolean;
 }): LiveState {
   return {
     phase: "idle",
     engine: null,
     engineReady: false,
-    realtimeHint: false,
+    realtimeHint: o.remoteVoice === true,
     fallbackOnly: false,
     speechAvailable: o.speechAvailable,
     inputMode: o.speechAvailable ? "voice" : "text",
@@ -177,6 +179,8 @@ export function createInitialLive(o: {
     speaking: null,
     speakingText: null,
     speakRetried: false,
+    remoteVoice: o.remoteVoice === true,
+    openingGuide: false,
     mic: "off",
     micOnce: false,
     hidden: false,
@@ -251,12 +255,15 @@ function clearTimers(c: Cx, ...ids: TimerId[]): void {
   for (const id of ids) c.fx.push({ type: "TIMER_CLEAR", id });
 }
 
-/** 기기 목소리로 읽는다. 목소리를 못 쓰면 같은 글을 ANNOUNCE로 내고 endId를 싣는다. */
+const hasRemoteVoice = (s: LiveState) => s.remoteVoice && s.engineReady && s.engine === "realtime";
+
+/** 연결된 음성 엔진이나 기기 음성으로 읽는다. 사용할 수 없으면 화면 낭독기에 전달한다. */
 function say(c: Cx, id: string, text: string, channel: "status" | "alert" = "status"): void {
-  if (c.s.tts) c.fx.push({ type: "SPEAK", id, text });
+  const canSpeak = c.s.tts || hasRemoteVoice(c.s);
+  if (canSpeak) c.fx.push({ type: "SPEAK", id, text });
   else c.fx.push({ type: "ANNOUNCE", channel, text, endId: id });
   c.s.speaking = id;
-  c.s.speakingText = c.s.tts ? text : null;
+  c.s.speakingText = canSpeak ? text : null;
   c.s.speakRetried = false;
 }
 function sayScript(c: Cx, id: ScriptId, vars?: { n?: number; s?: number; summary?: string }): void {
@@ -398,7 +405,7 @@ function startEngine(c: Cx): void {
     setTimer(c, "micWait", MIC_WAIT_MS);
     // 마이크 허용 창을 기다리는 동안 아무 소리가 없지 않게 한다. 대기 펄스는 앱이 말하는 동안 실행기가 쉰다.
     c.fx.push({ type: "WAIT_PULSE", on: true });
-    setTimer(c, "micSay", MIC_SAY_FIRST_MS);
+    if (!s.openingGuide) setTimer(c, "micSay", MIC_SAY_FIRST_MS);
   }
 }
 
@@ -433,14 +440,33 @@ function afterConnect(c: Cx): void {
   }
 }
 
-function skipGuide(c: Cx): void {
+function finishGuide(c: Cx, settle = false): void {
   const s = c.s;
-  stopSpeak(c);
   c.fx.push({ type: "VISIT_MARK" });
   s.resumeTo = "listening";
-  s.settleNext = true;
+  if (s.engineReady) {
+    afterConnect(c);
+    return;
+  }
+  if (settle) s.settleNext = true;
   go(c, "connecting");
   startEngine(c);
+}
+
+function skipGuide(c: Cx): void {
+  stopSpeak(c);
+  finishGuide(c, true);
+}
+
+function readGuide(c: Cx, visit: "first" | "returning" | "new"): void {
+  const s = c.s;
+  const useRemote = hasRemoteVoice(s) && s.inputMode === "voice";
+  const gid = useRemote ? "guideRealtimeVoice" : guideFor(s.remoteVoice ? "first" : visit, s.inputMode);
+  const text = script(gid) + (!useRemote && s.inputMode === "voice" && !s.micOnce ? ` ${script("micHint")}` : "");
+  if (s.history.length === 0) s.history = [aiCell(text, "asking", EMPTY_SLOTS)];
+  s.lastReply = script(gid);
+  go(c, "guiding");
+  say(c, gid, text);
 }
 
 function beginGuide(c: Cx, visit: "first" | "returning" | "new"): void {
@@ -448,12 +474,14 @@ function beginGuide(c: Cx, visit: "first" | "returning" | "new"): void {
   c.fx.push({ type: "WAKE_LOCK", on: true });
   const voice = s.speechAvailable || (s.realtimeHint && !s.fallbackOnly);
   s.inputMode = voice ? "voice" : "text";
-  const gid = guideFor(visit, s.inputMode);
-  const text = script(gid) + (s.inputMode === "voice" && !s.micOnce ? ` ${script("micHint")}` : "");
-  if (s.history.length === 0) s.history = [aiCell(text, "asking", EMPTY_SLOTS)];
-  s.lastReply = script(gid);   // 첫 AI 답이 오기 전에도 [다시 듣기]와 '다시'가 안내를 다시 읽는다
-  go(c, "guiding");
-  say(c, gid, text);
+  if (s.remoteVoice && startedKind(s) === "realtime") {
+    s.openingGuide = true;
+    s.resumeTo = "listening";
+    go(c, "connecting");
+    startEngine(c);
+    return;
+  }
+  readGuide(c, visit);
 }
 
 // ----- 큰 전이: paused, ended, error, registering, thinking -----
@@ -489,6 +517,13 @@ function enterPaused(c: Cx, o: { read?: ScriptId; silent?: boolean } = {}): void
   if (s.engine === "realtime" && s.engineReady) setTimer(c, "idleClose", REALTIME_IDLE_CLOSE_MS);
 }
 
+function closeSpeechEngine(c: Cx): void {
+  c.fx.push({ type: "ENGINE_CLOSE" });
+  c.fx.push({ type: "RELEASE_MIC" });
+  c.s.engineReady = false;
+  c.s.engine = null;
+}
+
 function enterEnded(c: Cx, o: { script?: ScriptId } = {}): void {
   const s = c.s;
   const from = s.phase;
@@ -501,12 +536,12 @@ function enterEnded(c: Cx, o: { script?: ScriptId } = {}): void {
   c.fx.push({ type: "WAIT_PULSE", on: false });
   stopSpeak(c);
   c.fx.push({ type: "ENGINE_CANCEL_LISTEN", discard: false });
-  c.fx.push({ type: "ENGINE_CLOSE" });
-  c.fx.push({ type: "RELEASE_MIC" });
+  if (hasRemoteVoice(s) && !s.hidden) {
+    c.fx.push({ type: "ENGINE_CANCEL_RESPONSE" }, { type: "RELEASE_MIC" });
+  } else closeSpeechEngine(c);
   c.fx.push({ type: "WAKE_LOCK", on: false });
   dropPending(c);
-  s.engineReady = false;
-  s.engine = null;
+  s.openingGuide = false;
   s.pendingConfirm = false;
   s.awaitingConsent = false;
   s.consentText = null;
@@ -554,8 +589,10 @@ function enterThinking(c: Cx, o: { engineEnded: boolean }): void {
   go(c, "thinking", { engineEnded: o.engineEnded });
   c.fx.push({ type: "EARCON", name: "sent" });
   c.fx.push({ type: "WAIT_PULSE", on: true });
-  setTimer(c, "waitSay1", WAIT_SAY1_MS);
-  setTimer(c, "waitSay2", WAIT_SAY2_MS);
+  if (!hasRemoteVoice(c.s)) {
+    setTimer(c, "waitSay1", WAIT_SAY1_MS);
+    setTimer(c, "waitSay2", WAIT_SAY2_MS);
+  }
   setTimer(c, "think", THINK_TIMEOUT_MS);
   // 말 끝을 엔진이 먼저 잡은 직후의 큰 단추는 '다 말했어요'라는 뜻일 수 있다. 잠깐은 취소로 읽지 않는다.
   c.s.thinkFresh = true;
@@ -1177,6 +1214,21 @@ function onLost(c: Cx, e: Extract<EngineEvent, { type: "LOST" }>): void {
     if (startedKind(s) === "realtime") switchToFallback(c);
     return;
   }
+  if (s.phase === "guiding" && hasRemoteVoice(s)) {
+    stopSpeak(c);
+    s.openingGuide = true;
+    go(c, "connecting");
+    switchToFallback(c);
+    return;
+  }
+  if ((s.phase === "done" || s.phase === "ended") && hasRemoteVoice(s)) {
+    const id = s.speaking;
+    const text = s.speakingText;
+    stopSpeak(c);
+    closeSpeechEngine(c);
+    if (id !== null && text !== null) say(c, id, text);
+    return;
+  }
   if (!isRunning(s.phase)) return;
   const resumeTo = s.phase === "confirming" ? "confirming" : "listening";
   if (e.reason === "session_limit") {
@@ -1334,10 +1386,7 @@ function onSpeakEnd(c: Cx, id: string, failed = false): void {
   s.speakingText = null;
   switch (s.phase) {
     case "guiding":
-      c.fx.push({ type: "VISIT_MARK" });
-      s.resumeTo = "listening";
-      go(c, "connecting");
-      startEngine(c);
+      finishGuide(c);
       return;
     case "connecting":
       if (s.engineReady) afterConnect(c);
@@ -1365,6 +1414,7 @@ function onSpeakEnd(c: Cx, id: string, failed = false): void {
       }
       return;
     case "done":
+      if (hasRemoteVoice(s)) closeSpeechEngine(c);
       if (id === "registered" || id === "registeredLate") c.fx.push({ type: "FOCUS", target: "listLink" });
       return;
     case "paused":
@@ -1373,6 +1423,7 @@ function onSpeakEnd(c: Cx, id: string, failed = false): void {
       return;
     case "error":
     case "ended":
+      if (hasRemoteVoice(s)) closeSpeechEngine(c);
       c.fx.push({ type: "FOCUS", target: "main" });
       return;
     default:
@@ -1444,6 +1495,7 @@ function resetForNewRequest(c: Cx, cid: string): void {
   s.speaking = null;
   s.parts = [];
   s.manualSubmit = false;
+  s.openingGuide = false;
 }
 
 function onRegisterFail(c: Cx, kind: "retryable" | "unknown" | "rejected" | "conflict"): void {
@@ -1495,11 +1547,9 @@ function onRegisterOk(c: Cx, e: Extract<LiveEvent, { type: "REGISTER_OK" }>): vo
     clearTimers(c, "registerSay");
     c.fx.push({ type: "SAVE_RECORD" });
     c.fx.push({ type: "ATTACH_PUSH" });
-    c.fx.push({ type: "ENGINE_CLOSE" });
-    c.fx.push({ type: "RELEASE_MIC" });
+    if (hasRemoteVoice(s) && !s.hidden) c.fx.push({ type: "RELEASE_MIC" });
+    else closeSpeechEngine(c);
     c.fx.push({ type: "WAKE_LOCK", on: false });
-    s.engineReady = false;
-    s.engine = null;
     go(c, "done");
     c.fx.push({ type: "EARCON", name: "done" });
     if (!s.hidden) sayScript(c, "registered", { n: e.queueNumber });
@@ -1527,6 +1577,7 @@ function step(c: Cx, e: LiveEvent): void {
   switch (e.type) {
     case "CONFIG":
       s.realtimeHint = e.realtime;
+      if (e.remoteVoice !== undefined) s.remoteVoice = e.remoteVoice;
       s.manual = e.advance === "manual";
       return;
 
@@ -1540,6 +1591,12 @@ function step(c: Cx, e: LiveEvent): void {
       s.engineReady = true;
       clearTimers(c, "micWait", "connect", "connectSay", "micSay");
       c.fx.push({ type: "WAIT_PULSE", on: false });
+      if (s.openingGuide) {
+        s.openingGuide = false;
+        s.inputMode = e.inputMode;
+        readGuide(c, s.visit);
+        return;
+      }
       if (e.inputMode === "text" && s.inputMode === "voice") {
         s.inputMode = "text";
         sayScript(c, e.textReason === "speech_unavailable" ? "speechUnavailable" : "micDenied");
