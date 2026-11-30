@@ -1,22 +1,29 @@
 "use client";
 
-import { forwardRef } from "react";
+import { forwardRef, useRef } from "react";
 import type { ReviewState } from "@/lib/researchClient";
+import { ReviewResultDialog, ReviewSheet } from "./ReviewReceipt";
 
 /**
- * 이용자에게 보낼 리뷰 문단. draft면 "AI 초안"과 [검수하기], confirmed면 "봉사자 검수 완료"와 [보내기].
- * 검수를 마치기 전에는 [보내기]가 없다. 칸이 바뀌면 서버가 draft로 되돌린다.
+ * 이용자에게 보낼 리뷰. 조건별 줄이 있으면 줄 다음 맨 아래 문단으로 보인다.
+ * draft면 "AI 초안"과 [검수하기]. confirmed면 "봉사자 검수 완료"와 [결과 보기]. 결과 창(모달)은 부모가 연다(검수를 마친 순간).
+ * [보내기]는 결과 창 안에 있다. 칸이 바뀌면 서버가 draft로 되돌린다.
  */
 export const ReviewCard = forwardRef<
   HTMLButtonElement,
   {
     review: ReviewState;
     sending: boolean;
+    /** 결과 창이 열려 있나(부모가 정한다). */
+    resultOpen: boolean;
+    onResultOpen: (open: boolean) => void;
     onEdit: () => void;
     onSend: () => void;
   }
->(function ReviewCard({ review, sending, onEdit, onSend }, sendRef) {
+>(function ReviewCard({ review, sending, resultOpen, onResultOpen, onEdit, onSend }, sendRef) {
   const confirmed = review.status === "confirmed";
+  const openRef = useRef<HTMLButtonElement>(null);
+
   return (
     <section className="vc-card vc-card--review" aria-label="이용자에게 보낼 리뷰" data-state={confirmed ? "confirmed" : "draft"}>
       <div className="vc-review-tags">
@@ -32,10 +39,10 @@ export const ReviewCard = forwardRef<
           </>
         )}
       </div>
-      <p className="vc-review-body">{review.text}</p>
+      <ReviewSheet text={review.text ?? ""} />
       <p className="vc-review-hint">
         {confirmed
-          ? "보내면 이용자에게 이 문단이 전해져요."
+          ? "결과 보기를 눌러 이용자에게 갈 모습을 확인하고 보내 주세요."
           : "AI가 만든 초안이에요. 검수하기를 눌러 직접 읽고 고친 뒤 검수를 마쳐야 보낼 수 있어요."}
       </p>
       <div className="vc-review-actions">
@@ -43,19 +50,29 @@ export const ReviewCard = forwardRef<
           {confirmed ? "다시 편집하기" : "검수하기"}
         </button>
         {confirmed && (
-          <button
-            ref={sendRef}
-            type="button"
-            className="vc-btn vc-btn--ink"
-            aria-disabled={sending ? true : undefined}
-            onClick={() => {
-              if (!sending) onSend();
-            }}
-          >
-            보내기
+          <button ref={openRef} type="button" className="vc-btn vc-btn--ink" onClick={() => onResultOpen(true)}>
+            결과 보기
           </button>
         )}
       </div>
+      {confirmed && (
+        <ReviewResultDialog
+          open={resultOpen && confirmed}
+          text={review.text ?? ""}
+          sending={sending}
+          sendRef={sendRef}
+          onClose={() => {
+            if (!resultOpen) return;
+            onResultOpen(false);
+            openRef.current?.focus();
+          }}
+          onEdit={() => {
+            onResultOpen(false);
+            onEdit();
+          }}
+          onSend={onSend}
+        />
+      )}
     </section>
   );
 });

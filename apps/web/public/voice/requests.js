@@ -287,11 +287,31 @@ async function openDetails(item) {
   if (view && viewSequence === displayed) renderDetails(item, view);
 }
 
+// 봉사자 리뷰 글: "라벨: 값" 줄들 + 빈 줄 + 문단. 모양이 맞지 않으면(옛 리뷰) 글 전체가 문단이다.
+// src/lib/reviewFormat.ts parseReview와 같은 규칙이다(바꾸면 같이 바꾼다).
+function parseReview(text) {
+  const normalized = String(text || '').replace(/\r\n?/g, '\n').trim();
+  const split = normalized.indexOf('\n\n');
+  if (split < 0) return { rows: [], paragraph: normalized };
+  const rows = [];
+  for (const line of normalized.slice(0, split).split('\n')) {
+    const match = /^([^:\n]{1,20}): (\S.*)$/.exec(line.trim());
+    if (!match) return { rows: [], paragraph: normalized };
+    rows.push([match[1].trim(), match[2].trim()]);
+  }
+  return { rows, paragraph: normalized.slice(split + 2).replace(/\s+/g, ' ').trim() };
+}
+
 const sentDate = new Intl.DateTimeFormat('ko-KR', { dateStyle: 'long', timeZone: 'Asia/Seoul' });
 
 function renderReview(item, view) {
   byId('review-product').textContent = item.product;
-  byId('review-text').textContent = view?.review || item.review || '리뷰를 아직 불러오지 못했어요. 잠시 뒤 다시 확인해 주세요.';
+  const parts = parseReview(view?.review || item.review);
+  const hasRows = parts.rows.length > 0;
+  renderFacts(byId('review-rows-facts'), parts.rows);
+  byId('review-rows').hidden = !hasRows;
+  byId('review-text-title').textContent = hasRows ? '봉사자 리뷰' : '검수를 마친 리뷰';
+  byId('review-text').textContent = parts.paragraph || '리뷰를 아직 불러오지 못했어요. 잠시 뒤 다시 확인해 주세요.';
   const info = view?.buyer?.reviewInfo;
   const date = Date.parse(view?.sentAt ?? item.sentAt ?? '');
   const meta = [
@@ -300,13 +320,14 @@ function renderReview(item, view) {
   ].filter(Boolean).join(' · ');
   byId('review-meta').textContent = meta;
   byId('review-meta').hidden = !meta;
-  byId('review-experience').hidden = !info?.experience;
+  // 조건별 줄이 있으면 경험·조사 정보는 줄과 문단에 이미 들어 있어 다시 읽지 않게 숨긴다.
+  byId('review-experience').hidden = hasRows || !info?.experience;
   byId('review-experience-text').textContent = info?.experience || '';
 
   const research = (info?.research ?? []).map(({ label, value }) => [label, value]);
   if (info?.model) research.unshift(['추천 기종', info.model]);
   renderFacts(byId('review-research-facts'), research);
-  byId('review-research').hidden = research.length === 0;
+  byId('review-research').hidden = hasRows || research.length === 0;
   const links = (info?.sources ?? []).flatMap(({ label, url }) => {
     if (typeof url !== 'string' || !url.startsWith('https://')) return [];
     const link = node('a', 'request-action review-link', label + ' 열기');
@@ -318,14 +339,17 @@ function renderReview(item, view) {
   });
   byId('review-links').replaceChildren(...links);
   byId('review-notice').hidden = links.length === 0;
+  return hasRows;
 }
 
 async function openReview(item) {
-  renderReview(item);
-  show('review', 'review-text');
+  // 조건별 줄이 있으면 줄 제목부터 읽게 그리로 초점을 둔다(줄 → 맨 아래 문단 순서).
+  show('review', renderReview(item) ? 'review-rows-title' : 'review-text');
   const displayed = viewSequence;
   const view = await loadView(item);
-  if (view && viewSequence === displayed) renderReview(item, view);
+  if (!view || viewSequence !== displayed) return;
+  const hasRows = renderReview(item, view);
+  if (hasRows && document.activeElement === byId('review-text')) byId('review-rows-title').focus();
 }
 
 function pushSupported() {

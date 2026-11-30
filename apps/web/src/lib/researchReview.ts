@@ -7,6 +7,18 @@ import { cleanText, clip, hasForbidden, PHONE, unknownModelTokens, urlKey } from
 import { COMMON, materialMessage } from "./researchPrompt";
 import { purchaseBadge, type ResearchView, type SlotKey } from "./researchSession";
 import type { RequestDetailsView } from "./volunteerView";
+import {
+  formatReview,
+  parseReview,
+  REVIEW_PARAGRAPH_MAX,
+  ROW_BUDGET,
+  ROW_EDIT_MAX,
+  ROW_LABEL_MAX,
+  ROW_NOT_FOUND,
+  type ReviewRow,
+} from "./reviewFormat";
+
+export { REVIEW_PARAGRAPH_MAX, ROW_BUDGET, ROW_EDIT_MAX, ROW_NOT_FOUND };
 
 // 검증 리뷰(design.md 4.11): 봉사자가 모은 칸으로 이용자가 VoiceOver로 듣는 한 문단을 만든다.
 // AI 한 번(요청당 3번 상한, 호출 전 begin이 센다) → 검사 → 실패하면 서버 틀 문단. 봉사자가 고친 문단도 같은 검사로 거른다(길이만 다르다).
@@ -51,7 +63,90 @@ export interface ReviewMaterial {
 
 export interface ReviewSource {
   view: Pick<ResearchView, "purchase" | "slots" | "pending" | "photos" | "messages" | "extras">;
-  context: { product: string; brand: string | null; item: string | null; needs?: RequestDetailsView | null };
+  context: {
+    product: string;
+    brand: string | null;
+    item: string | null;
+    /** 이용자가 고른 상품 상태 조건(예: 정하지 않음, 새 제품). */
+    condition?: string;
+    needs?: RequestDetailsView | null;
+  };
+}
+
+// ---------- 요청 조건별 줄 ----------
+
+const ROWS_MAX = 10;
+const ROW_AI_MAX = 80;
+/** 줄로 만들지 않는 요청 항목: 요청 상품·예산은 앞에 따로 두고, 접수 번호·요약은 리뷰 내용이 아니다. */
+const SKIP_LABELS = new Set(["원하는 제품", "요청 상품", "예산", "접수 번호", "요청 요약"]);
+/** 앞의 요청 상품·예산 줄과 겹치는 질문(옛 질문 흐름의 "예산은 얼마인가요?", "어떤 상품을 찾으세요?"). */
+const DUPLICATE_ASK = /예산|가격|얼마|어떤\s?(?:상품|제품)|무엇을\s?찾|찾으세요/;
+const RENAME: Record<string, string> = { "원하는 옵션": "선호 조건" };
+
+/**
+ * 리뷰에 넣을 줄 하나. model: 기종 칸 값(AI 없음), fixed: 고정 문장(고칠 수 없음), ask: 이용자가 바란 조건(AI·봉사자가 채움).
+ * ask는 이용자가 말한 답(사실이 아니다)이다.
+ */
+export interface ExpectedRow {
+  id: string;
+  label: string;
+  kind: "model" | "fixed" | "ask";
+  ask?: string;
+}
+
+/**
+ * 이용자 요청 카드와 같은 이름·순서의 줄 목록(public/voice/requests.js renderDetails와 같은 순서).
+ * 요청 상품 → 예산 → 상품 상태 조건 → 질문·답 순서. 이용자 조건(needs)이 없으면 줄 없이 옛 한 문단 리뷰다.
+ * 질문이 20자를 넘으면(옛 음성 대화가 질문 문장을 그대로 저장한 경우) 줄 이름이 될 수 없어 뺀다.
+ */
+export function reviewRowsOf(context: ReviewSource["context"]): ExpectedRow[] {
+  const needs = context.needs;
+  if (!needs) return [];
+  const rows: ExpectedRow[] = [
+    { id: "r1", label: "요청 상품", kind: "model" },
+    { id: "r2", label: "예산", kind: "fixed" },
+  ];
+  const seen = new Set(rows.map((row) => row.label));
+  const push = (rawLabel: string, ask: string) => {
+    const label = RENAME[rawLabel.trim()] ?? rawLabel.replace(/\s+/g, " ").trim();
+    if (label === "" || [...label].length > ROW_LABEL_MAX || label.includes(":") || SKIP_LABELS.has(label) || seen.has(label)) return;
+    if (label !== "상품 상태 조건" && DUPLICATE_ASK.test(label)) return;
+    if (rows.length >= ROWS_MAX) return;
+    seen.add(label);
+    rows.push({ id: `r${rows.length + 1}`, label, kind: "ask", ask: safeFact(ask, 160) });
+  };
+  if (context.condition?.trim()) push("상품 상태 조건", context.condition);
+  for (const pair of needs.qa) {
+    if (SKIP_LABELS.has(pair.q.trim())) continue;
+    push(pair.q, pair.a);
+  }
+  return rows;
+}
+
+/** 서버가 정하는 줄 값(기종·고정 문장). ask 줄은 null(AI나 봉사자가 채운다). */
+export function fixedRowValue(row: ExpectedRow, view: ReviewSource["view"]): string | null {
+  if (row.kind === "fixed") return ROW_BUDGET;
+  if (row.kind === "model") return safeFact(slotText(view, "model"), ROW_EDIT_MAX) || ROW_NOT_FOUND;
+  return null;
+}
+
+/** 줄 값 검사(통과하면 빈 목록). 한 줄·두 문장 이하·길이, 목록·기호, 금액·재고, 없는 기종, 주소, 전화번호. */
+export function checkReviewRow(value: string, material: readonly string[], mode: "ai" | "edit"): string[] {
+  const reasons: string[] = [];
+  const text = value.trim();
+  const normalized = text.normalize("NFKC");
+  const max = mode === "ai" ? ROW_AI_MAX : ROW_EDIT_MAX;
+  if (text === "") reasons.push("내용이 비어 있어요.");
+  else if (charCount(text) > max) reasons.push(`${max}자 이하로 써 주세요. 지금은 ${charCount(text)}자예요.`);
+  if (/\n/.test(text)) reasons.push("한 줄로 써 주세요.");
+  if (sentencesOf(text).length > 2) reasons.push("두 문장 이하로 써 주세요.");
+  if (new RegExp(SYMBOLS.source).test(text) || /^\s*(?:[-•]|\d+[.)])\s/.test(text)) reasons.push("목록이나 기호가 들어 있어요.");
+  if (hasForbidden(text)) reasons.push("가격·재고·할인으로 보이는 표현이 있어요.");
+  const unknown = unknownModelTokens(text, material);
+  if (unknown.length > 0) reasons.push(`자료에 없는 기종 이름이 있어요: ${[...new Set(unknown)].slice(0, 3).join(", ")}`);
+  if (/https?:\/\/|www\./i.test(normalized) || new RegExp(BARE_DOMAIN.source, "i").test(normalized)) reasons.push("주소(링크)는 넣지 않아요.");
+  if (PHONE.test(normalized)) reasons.push("전화번호처럼 보이는 숫자는 넣지 않아요.");
+  return reasons;
 }
 
 const URL_TOKEN = /https?:\/\/\S+|www\.\S+/gi;
@@ -267,11 +362,24 @@ const REVIEW = [
   '- 마지막 문장은 "최신 판매 정보는 쇼핑몰에서 직접 확인해 주세요"처럼 쓰고, 가격·재고라는 낱말은 쓰지 않는다.',
 ].join("\n");
 
-export const reviewInstructions = (): string => `${COMMON}\n\n${REVIEW}`;
+/** 자료에 '줄'(이용자 요청 조건별 줄)이 있을 때 더하는 지시. 문단은 줄 아래에 붙으므로 조금 짧게 쓴다. */
+const REVIEW_ROWS = [
+  "이 요청에는 이용자가 요청한 조건별 줄이 있다. 줄과 문단을 함께 만든다.",
+  '출력 모양(이것이 위 출력 모양보다 우선한다): {"rows":{"r3":"한 문장"},"text":"리뷰 한 문단"}',
+  "- rows: 자료의 줄 목록에 있는 id마다 값 하나. 그 조건에 대해 봉사자 자료로 확인한 것을 한두 문장, 80자 이하로 쓴다.",
+  `- 봉사자 자료로 확인되지 않는 조건은 정확히 "${ROW_NOT_FOUND}"라고 쓴다. 이용자답을 사실처럼 옮기지 않는다.`,
+  "- 줄에도 금액, 재고, 할인, 주소, 기호, 자료에 없는 기종 이름을 쓰지 않는다.",
+  "- text 문단은 3~5문장, 150~450자. 줄에 쓴 내용을 되풀이하지 말고 봉사자의 경험과 고른 이유를 중심으로 쓴다.",
+].join("\n");
+
+export const reviewInstructions = (withRows = false): string =>
+  `${COMMON}\n\n${REVIEW}${withRows ? `\n\n${REVIEW_ROWS}` : ""}`;
 
 export interface ReviewWritten {
   /** 검사를 통과한 AI 문단. 없으면 null(서버 틀 문단을 쓴다). */
   text: string | null;
+  /** AI가 쓴 줄 값(id → 값). 검사는 composeReview가 한다. */
+  rows?: Record<string, string>;
   upstream: Upstream | null;
   usage: { in: number; out: number };
 }
@@ -296,7 +404,10 @@ export async function writeReview(
   material: ReviewMaterial,
   known: readonly string[],
   signal?: AbortSignal,
+  rows: readonly ExpectedRow[] = [],
 ): Promise<ReviewWritten> {
+  const asks = rows.filter((row) => row.kind === "ask").map((row) => ({ id: row.id, 이름: row.label, 이용자답: row.ask ?? "" }));
+  const withRows = asks.length > 0;
   const none = { in: 0, out: 0 };
   const accept = (raw: unknown): string | null => {
     const text = typeof raw === "string" ? oneLine(raw) : "";
@@ -312,17 +423,22 @@ export async function writeReview(
     const completion = await client.chat.completions.create(
       {
         model: LLM_MODEL,
-        max_completion_tokens: 1500,
+        max_completion_tokens: withRows ? 2500 : 1500,
         reasoning_effort: "none",
         temperature: 0,
         response_format: { type: "json_object" },
         // 이용자가 말한 조건이 든 호출은 OpenAI 대시보드에 남기지 않는다(store:false).
-        ...(material.이용자조건 ? { store: false } : openAiLog("research_review")),
+        ...(material.이용자조건 || withRows ? { store: false } : openAiLog("research_review")),
         messages: [
-          { role: "system", content: reviewInstructions() },
+          { role: "system", content: reviewInstructions(withRows) },
           {
             role: "user",
-            content: materialMessage("봉사자가 모은 자료로 리뷰 한 문단을 출력 모양대로 만든다.", material as unknown as Record<string, unknown>),
+            content: materialMessage(
+              withRows
+                ? "봉사자가 모은 자료로 조건별 줄과 리뷰 한 문단을 출력 모양대로 만든다."
+                : "봉사자가 모은 자료로 리뷰 한 문단을 출력 모양대로 만든다.",
+              (withRows ? { ...material, 줄: asks } : material) as unknown as Record<string, unknown>,
+            ),
           },
         ],
       },
@@ -331,11 +447,75 @@ export async function writeReview(
     const choice = completion.choices[0];
     const usage = { in: completion.usage?.prompt_tokens ?? 0, out: completion.usage?.completion_tokens ?? 0 };
     if (choice?.finish_reason === "length") return { text: null, upstream: "empty", usage };
-    const text = accept(parseJsonObject(choice?.message?.content ?? "")?.text);
-    return { text, upstream: text ? null : "empty", usage };
+    const parsed = parseJsonObject(choice?.message?.content ?? "");
+    const text = accept(parsed?.text);
+    const aiRows: Record<string, string> = {};
+    const rawRows = parsed?.rows;
+    if (rawRows && typeof rawRows === "object" && !Array.isArray(rawRows)) {
+      for (const [id, value] of Object.entries(rawRows as Record<string, unknown>)) {
+        if (typeof value === "string") aiRows[id] = oneLine(value);
+      }
+    }
+    return { text, rows: aiRows, upstream: text ? null : "empty", usage };
   } catch (error) {
     const name = (error as { name?: unknown } | null)?.name;
     const timeout = signal?.aborted || (typeof name === "string" && /Timeout|Abort/i.test(name));
     return { text: null, upstream: statusOf(error) ?? (timeout ? "timeout" : "none"), usage: none };
   }
+}
+
+// ---------- 줄 + 문단 ----------
+
+
+/**
+ * 저장할 리뷰 글: 줄(기종·고정 문장은 서버 값, ask 줄은 검사를 통과한 AI 값, 아니면 고정 문장) + 맨 아래 문단.
+ * 줄 목록이 비면 문단만(옛 형식).
+ */
+export function composeReview(
+  rows: readonly ExpectedRow[],
+  view: ReviewSource["view"],
+  paragraph: string,
+  aiRows: Readonly<Record<string, string>>,
+  known: readonly string[],
+): string {
+  const filled: ReviewRow[] = rows.map((row) => {
+    const fixed = fixedRowValue(row, view);
+    if (fixed !== null) return { label: row.label, value: fixed };
+    const value = aiRows[row.id]?.trim() ?? "";
+    return { label: row.label, value: value !== "" && checkReviewRow(value, known, "ai").length === 0 ? value : ROW_NOT_FOUND };
+  });
+  return formatReview(filled, paragraph);
+}
+
+/**
+ * 봉사자가 고친 리뷰 글 검사. 줄 이름·순서는 서버 목록과 같아야 하고, 예산 줄은 서버 문장으로 바꾸며, 빈 줄은 고정 문장으로 채운다.
+ * 통과하면 저장할 글(text), 아니면 이유 목록. 줄 이유는 "줄 이름: …" 모양이라 화면이 그 줄 아래에 보인다.
+ */
+export function checkEditedReview(
+  text: string,
+  rows: readonly ExpectedRow[],
+  known: readonly string[],
+): { ok: true; text: string } | { ok: false; reasons: string[] } {
+  if (rows.length === 0) {
+    const trimmed = text.trim();
+    const reasons = checkReviewText(trimmed, known, "edit");
+    return reasons.length > 0 ? { ok: false, reasons } : { ok: true, text: trimmed };
+  }
+  const parts = parseReview(text);
+  if (parts.rows.length !== rows.length || parts.rows.some((row, index) => row.label !== rows[index].label)) {
+    return { ok: false, reasons: ["줄 모양이 바뀌었어요. 편집을 취소하고 다시 해 주세요."] };
+  }
+  const reasons: string[] = [];
+  const filled: ReviewRow[] = rows.map((row, index) => {
+    if (row.kind === "fixed") return { label: row.label, value: ROW_BUDGET };
+    const value = oneLine(parts.rows[index].value) || ROW_NOT_FOUND;
+    for (const reason of checkReviewRow(value, known, "edit")) reasons.push(`${row.label}: ${reason}`);
+    return { label: row.label, value };
+  });
+  const paragraph = oneLine(parts.paragraph);
+  for (const reason of checkReviewText(paragraph, known, "edit")) reasons.push(`리뷰 문단: ${reason}`);
+  if (charCount(paragraph) > REVIEW_PARAGRAPH_MAX) {
+    reasons.push(`리뷰 문단: ${REVIEW_PARAGRAPH_MAX}자 이하로 써 주세요. 지금은 ${charCount(paragraph)}자예요.`);
+  }
+  return reasons.length > 0 ? { ok: false, reasons } : { ok: true, text: formatReview(filled, paragraph) };
 }

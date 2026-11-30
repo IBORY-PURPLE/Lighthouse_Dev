@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type Ref } from "react";
 import { MessageBubble } from "./MessageBubble";
+import { ReviewSheet } from "./ReviewReceipt";
 import { BrandTitle } from "../BrandTitle";
 import { readSentHistory } from "@/lib/sentHistory";
 import {
@@ -72,10 +73,14 @@ export function SentMain({ requestId, result }: { requestId: string; result: Sen
                 기종 <strong>{model}</strong>
               </p>
             )}
-            <p className="vc-review-body" data-testid="sent-body">
-              {review ?? "보낸 리뷰 문단이 남아 있지 않아요."}
-            </p>
-            <p className="vc-review-hint">이용자에게 전해진 문단이에요. 읽기만 할 수 있어요.</p>
+            {review ? (
+              <ReviewSheet text={review} testId="sent-body" />
+            ) : (
+              <p className="vc-review-body" data-testid="sent-body">
+                보낸 리뷰 문단이 남아 있지 않아요.
+              </p>
+            )}
+            <p className="vc-review-hint">이용자에게 전해진 리뷰예요. 읽기만 할 수 있어요.</p>
           </section>
           <div className="vc-history" data-testid="sent-history">
             {history ? (
