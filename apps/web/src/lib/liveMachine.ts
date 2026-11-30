@@ -398,7 +398,7 @@ function startEngine(c: Cx): void {
   if (startedKind(s) === "fallback") {
     c.fx.push({ type: "ENGINE_START", kind: "fallback" });
     setTimer(c, "connect", CONNECT_TIMEOUT_MS);
-    // 연결이 CONNECT_SAY_MS를 넘길 때만 "연결하고 있어요"를 알린다(READY가 지운다).
+    // 연결이 CONNECT_SAY_MS를 넘길 때만 기다림 신호음을 낸다(READY가 지운다).
     setTimer(c, "connectSay", CONNECT_SAY_MS);
   } else {
     c.fx.push({ type: "ENGINE_START", kind: "realtime" });
@@ -1066,8 +1066,10 @@ function onTimer(c: Cx, id: TimerId): void {
       onMicSayTimer(c);
       return;
     case "connectSay":
-      if (s.phase === "connecting" && s.speaking === null) {
-        c.fx.push({ type: "ANNOUNCE", channel: "status", text: "연결하고 있어요" });
+      // 화면 낭독기 알림("연결하고 있어요")은 곧 나올 Realtime·기기 목소리와 겹친다(2026-11-30 VoiceOver 실기기).
+      // Realtime 연결은 대기 펄스가 이미 울리므로 아무것도 더하지 않고, 펄스가 없는 fallback만 기다림 신호음을 한 번 낸다.
+      if (s.phase === "connecting" && s.speaking === null && startedKind(s) === "fallback") {
+        c.fx.push({ type: "EARCON", name: "wait" });
       }
       return;
     case "relisten":

@@ -1234,7 +1234,7 @@ test.describe("/live 음성 도우미 화면", () => {
     await heard(page, DONE_RE);
     await expect(listLink(page)).toBeFocused(); // 읽기가 끝나면 초점이 목록 링크로 간다(VoiceOver 설계)
     await expect(bigButton(page)).toHaveAccessibleName(BUTTONS.newRequest);
-    await expect(bigButton(page)).not.toHaveAttribute("aria-disabled", "true");
+    await expect(bigButton(page)).not.toHaveAttribute("data-live-main-disabled");
 
     await page.keyboard.press("Space");
     await expect(surface(page)).toHaveAttribute("data-live-state", /^(guiding|listening)$/);
@@ -1246,7 +1246,8 @@ test.describe("/live 음성 도우미 화면", () => {
     await openLive(page);
     await reachDoneReading(page);
     // 읽는 동안 큰 단추는 눌리지 않는 단추다.
-    await expect(bigButton(page)).toHaveAttribute("aria-disabled", "true");
+    await expect(bigButton(page)).toHaveAttribute("data-live-main-disabled", "");
+    await expect(bigButton(page)).not.toHaveAttribute("aria-disabled"); // VoiceOver가 다시 읽지 않게 aria-disabled는 쓰지 않는다
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
     await page.keyboard.press("Space");
     await bigButton(page).dispatchEvent("click"); // 마우스·VoiceOver의 누름도 같다
@@ -1257,7 +1258,7 @@ test.describe("/live 음성 도우미 화면", () => {
 
     await releaseTts(page); // 끝까지 읽었다
     await expect(listLink(page)).toBeFocused();
-    await expect(bigButton(page)).not.toHaveAttribute("aria-disabled", "true");
+    await expect(bigButton(page)).not.toHaveAttribute("data-live-main-disabled");
     await page.keyboard.press("Space");
     await expect(surface(page)).toHaveAttribute("data-live-state", /^(guiding|listening)$/);
     await heard(page, script("guideNewVoice"));
@@ -1401,7 +1402,8 @@ test.describe("/live 음성 도우미 화면", () => {
     await expect.poll(() => page.evaluate(() => window.__fakeLive.rtc.channels), POLL).toBe(1); // 데이터 채널이 아직 안 열렸다
     await expectState(page, "connecting");
     await page.clock.pauseAt((await fakeNow(page)) + 100); // 시계를 세워 연결이 시간 초과로 넘어가지 않게 한다
-    await expect(bigButton(page)).toHaveAttribute("aria-disabled", "true");
+    await expect(bigButton(page)).toHaveAttribute("data-live-main-disabled", "");
+    await expect(bigButton(page)).not.toHaveAttribute("aria-disabled"); // VoiceOver가 다시 읽지 않게 aria-disabled는 쓰지 않는다
     expect(await earconsOf(page)).not.toContain("cancel");
     await page.keyboard.press("Space");
     await expect.poll(() => earconsOf(page), POLL).toContain("cancel");

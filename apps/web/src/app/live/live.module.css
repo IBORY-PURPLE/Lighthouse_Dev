@@ -250,7 +250,7 @@
   outline-offset: 3px;
 }
 
-.main[aria-disabled="true"] {
+.main[data-live-main-disabled] {
   opacity: 0.75;
   cursor: default;
 }

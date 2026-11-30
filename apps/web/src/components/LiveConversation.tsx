@@ -45,9 +45,6 @@ const CONTROLS = "button,a,input,textarea,select,label,summary";
 
 /** 제목 바로 뒤에 늘 보이는 소개 글. 대화 중에도 바뀌지 않는다(화면 낭독기가 바뀐 글을 다시 읽지 않게). */
 const LIVE_INTRO = "사고 싶은 제품의 혜택과 정보를 대신 찾아 드리는 음성 도우미예요.";
-/** 화면에 들어오면 화면 낭독기가 한 번 읽는 알림. 브라우저는 첫 누름 전에 소리를 내지 못해 기기 목소리로는 읽지 않는다. */
-const LIVE_INTRO_ALERT = `${LIVE_INTRO} ${BUTTONS.start} 단추를 누르면 시작해요.`;
-const LIVE_INTRO_DELAY_MS = 700;
 
 // ---------------------------------------------------------------- 상태 저장소(실행기를 화면에 잇는다)
 
@@ -271,8 +268,6 @@ export function LiveConversation({ full = false, remoteVoice = false }: { full?:
     guideOpenRef.current = open;
     setGuideOpen(open);
   }, []);
-  /** 처음 상태에서 소개 알림을 띄울 때가 됐는가. */
-  const [introReady, setIntroReady] = useState(false);
   const goHomeRef = useRef(false);            // 말로 끝낸 뒤 마침 안내를 읽는 중인가
   /** 서버가 대화 기록을 받았다고 한 뒤의 표시(진행자 확인용). null이면 그리지 않는다. */
   const [logMark, setLogMark] = useState<{ label: string } | null>(null);
@@ -514,12 +509,6 @@ export function LiveConversation({ full = false, remoteVoice = false }: { full?:
     };
   }, [store, activateMain, exitNow, remoteVoice]);
 
-  // 들어오면 화면 낭독기가 소개를 한 번 읽는다. 알림 칸은 화면이 뜬 뒤에 글이 들어와야 읽히므로 잠깐 뒤에 채운다.
-  useEffect(() => {
-    const timer = window.setTimeout(() => setIntroReady(true), LIVE_INTRO_DELAY_MS);
-    return () => window.clearTimeout(timer);
-  }, []);
-
   // 말로 끝냈으면("끝내 줘" → "네") 마침 안내를 다 읽은 뒤 /live 처음 상태로 돌아간다.
   useEffect(() => {
     if (state.phase !== "ended") {
@@ -749,7 +738,8 @@ export function LiveConversation({ full = false, remoteVoice = false }: { full?:
         ref={mainRef}
         type="button"
         className={styles.main}
-        aria-disabled={spec.disabled ? "true" : undefined}
+        // aria-disabled를 쓰지 않는다: 붙였다 뗄 때마다 VoiceOver가 단추를 다시 읽어 AI 목소리와 겹친다. 눌림은 activateMain이 거른다.
+        data-live-main-disabled={spec.disabled ? "" : undefined}
         onClick={onMainClick}
       >
         {/* 음성 모션(오브). 장식이라 낭독기에는 숨긴다. 단추 이름은 뒤의 글자다. */}
@@ -899,7 +889,7 @@ export function LiveConversation({ full = false, remoteVoice = false }: { full?:
 
       <div className={styles.srOnly}>
         <StatusRegion quiet message={statusText} />
-        <p role="alert">{alertText !== "" ? alertText : state.phase === "idle" && introReady ? LIVE_INTRO_ALERT : ""}</p>
+        <p role="alert">{alertText}</p>
       </div>
     </main>
   );

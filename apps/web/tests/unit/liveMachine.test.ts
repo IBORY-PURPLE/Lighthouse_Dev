@@ -182,14 +182,22 @@ describe("연결(guiding → connecting)", () => {
     expect(ofType(r.effects, "OPEN_TURN")[0]).toEqual({ type: "OPEN_TURN", earcon: "turn", settle: false, keep: false });
     expect(timerCleared(r.effects, "connect")).toBe(true);
   });
-  it("fallback 시작에서는 ANNOUNCE status가 나오지 않고, 연결이 1.5초를 넘길 때만 알린다", () => {
+  it("fallback 시작에서는 ANNOUNCE status가 나오지 않고, 연결이 1.5초를 넘길 때만 기다림 신호음을 낸다(낭독기 알림 없음)", () => {
     const c = atConnecting();
     expect(types(c.effects)).not.toContain("ANNOUNCE");
     expect(timerSet(c.effects, "connectSay")?.ms).toBe(1_500);
     const r = run(c.state, timer("connectSay"));
-    expect(r.effects).toEqual([{ type: "ANNOUNCE", channel: "status", text: "연결하고 있어요" }]);
+    expect(r.effects).toEqual([{ type: "EARCON", name: "wait" }]);
     const ready = atListening();
     expect(types(ready.effects)).not.toContain("ANNOUNCE");
+  });
+  it("Realtime 연결이 1.5초를 넘겨도 낭독기 알림을 내지 않는다(대기 펄스가 이미 울린다, VoiceOver와 AI 목소리 겹침 방지)", () => {
+    const c = atConnecting({}, true);
+    const m = run(c.state, { type: "MIC_READY" });
+    expect(m.effects).toContainEqual({ type: "WAIT_PULSE", on: true });
+    const r = run(m.state, timer("connectSay"));
+    expect(r.state.phase).toBe("connecting");
+    expect(r.effects).toEqual([]);
   });
   it("connectSay는 읽는 중이면 알리지 않는다", () => {
     const c = atConnecting();
