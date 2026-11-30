@@ -1,0 +1,104 @@
+.guide {
+  box-sizing: border-box;
+  width: min(calc(100% - 2rem), 24.5rem);
+  min-height: 40.625rem;
+  margin: 4.5rem auto;
+  padding: 1rem 1.5rem 2rem;
+  border: 1px solid #cbd6e4;
+  border-radius: 1rem;
+  background: #fff;
+  color: #19263a;
+  color-scheme: light;
+  font-family: Pretendard, "Apple SD Gothic Neo", "Noto Sans KR", system-ui, sans-serif;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+:global(body):has(.guide) {
+  background: #e8edf4;
+}
+
+.guide h1 {
+  margin: 0.65rem 0 0.45rem;
+  font-size: 1.65rem;
+  line-height: 1.25;
+}
+
+.guide h2 {
+  margin: 0.9rem 0 0.25rem;
+  font-size: 1.15rem;
+  line-height: 1.35;
+}
+
+.guide p {
+  margin: 0;
+  color: #495d77;
+  font-size: 0.9375rem;
+  line-height: 1.5;
+}
+
+.commands {
+  display: grid;
+  gap: 0.4rem;
+  margin: 0.5rem 0 0.8rem;
+  padding: 0;
+  list-style: none;
+}
+
+.commands li {
+  padding: 0.45rem 0.65rem;
+  border: 1px solid #bac9e0;
+  border-radius: 0.55rem;
+  background: #eef3fb;
+}
+
+.commands h3 {
+  margin: 0 0 0.1rem;
+  color: #2e4d73;
+  font-size: 1rem;
+  line-height: 1.35;
+}
+
+.back,
+.start {
+  display: inline-flex;
+  box-sizing: border-box;
+  min-height: 2.75rem;
+  align-items: center;
+  justify-content: center;
+  padding: 0.6rem 0.9rem;
+  border: 0;
+  border-radius: 0.5rem;
+  background: #18263b;
+  color: #fff;
+  font: inherit;
+  font-weight: 750;
+  text-decoration: none;
+}
+
+.start {
+  display: flex;
+  width: 100%;
+  cursor: pointer;
+}
+
+.start:disabled {
+  cursor: wait;
+}
+
+.back:focus-visible,
+.start:focus-visible {
+  outline: 4px solid #c77800;
+  outline-offset: 3px;
+}
+
+@media (max-width: 27rem) {
+  .guide {
+    width: 100%;
+    min-height: 100dvh;
+    margin: 0 auto;
+    padding: 0.75rem 1rem 1rem;
+    border: 0;
+    border-radius: 0;
+  }
+}

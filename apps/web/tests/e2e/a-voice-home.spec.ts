@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
+import { installFakeLive, surface } from "./helpers/fakeLive";
 
 test.use({ serviceWorkers: "block" });
 
@@ -26,7 +27,8 @@ test("홈 카드 두 개가 좁은 화면과 데스크톱에서 같은 폭으로
 });
 
 test.describe("/ 이용자 홈과 요청 목록", () => {
-  test("홈에서 상품 요청 안내를 읽고 운영 음성 대화 화면으로 이동한다", async ({ page }) => {
+  test("홈에서 상품 요청 안내를 읽고 같은 주소에서 음성 대화를 시작한다", async ({ page }) => {
+    await installFakeLive(page);
     await page.goto("/");
     await expect(page).toHaveTitle("LightHouse · 홈");
     const request = page.getByRole("link", { name: "상품 요청", exact: true });
@@ -39,19 +41,27 @@ test.describe("/ 이용자 홈과 요청 목록", () => {
     await request.focus();
     await page.keyboard.press("Enter");
     await expect(page).toHaveURL(/\/request$/);
-    await expect(page.getByRole("heading", { name: "진행 안내" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "지금 말로 쓸 수 있는 명령" })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 3 })).toHaveCount(6);
+    await expect(surface(page)).toHaveCount(0);
     const guideResults = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze();
     expect(guideResults.violations).toEqual([]);
     await page.screenshot({ path: "test-results/voice-request-guide.png" });
 
-    await page.getByRole("link", { name: "질문 시작하기" }).click();
-    await expect(page).toHaveURL(/\/live$/);
-    await expect(page.getByRole("button", { name: "대화 시작", exact: true })).toBeVisible();
-    await page.goBack();
-    await expect(page.getByRole("link", { name: "질문 시작하기" })).toBeVisible();
     await page.getByRole("link", { name: "뒤로 돌아가기" }).click();
     await expect(request).toBeVisible();
 
+    await request.click();
+    const start = page.getByRole("button", { name: "음성 요청 시작하기" });
+    await expect(start).toBeEnabled();
+    await start.press("Enter");
+    await expect(surface(page)).toBeVisible();
+    await expect(surface(page)).not.toHaveAttribute("data-live-state", "idle");
+    await expect(surface(page).locator("button").first()).toBeFocused();
+    await expect(page).toHaveURL(/\/request$/);
+    expect(page.context().pages()).toHaveLength(1);
+
+    await page.goto("/");
     await page.getByRole("button", { name: "내 구매 요청 목록" }).click();
     await expect(page.getByRole("heading", { name: "내 구매 요청 목록", exact: true })).toBeFocused();
     await expect(page.getByRole("link", { name: "새 구매 요청" })).toHaveAttribute("href", "/request");
