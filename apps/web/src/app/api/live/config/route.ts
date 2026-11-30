@@ -34,6 +34,7 @@ function handleConfig(request: NextRequest): Response {
     {
       enabled: true,
       realtime: gate.ok,
+      ...(gate.ok ? { remoteVoice: true } : {}),
       ...(gate.ok ? {} : { reason: gate.reason }),
       maxSessionSec: liveMaxSessionSec(),
       warnBeforeSec: LIVE_WARN_BEFORE_SEC,

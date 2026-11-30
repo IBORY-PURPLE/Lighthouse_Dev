@@ -437,7 +437,7 @@ describe("liveConfig 스위치(7.1절)", () => {
 
   it("값과 기본값, 자르기", async () => {
     const c = await import("@/lib/liveConfig");
-    expect(c.LIVE_REALTIME_MODEL_DEFAULT).toBe("gpt-realtime-2.1-mini");
+    expect(c.LIVE_REALTIME_MODEL_DEFAULT).toBe("gpt-realtime-2.1");
     expect(c.LIVE_VOICE).toBe("marin");
     expect(c.LIVE_WARN_BEFORE_SEC).toBe(60);
     expect(c.LIVE_MAX_TURNS).toBe(30);
@@ -471,7 +471,7 @@ describe("liveConfig 스위치(7.1절)", () => {
     vi.stubEnv("LIVE_REALTIME_VAD", "semantic");
     expect(c.liveVadMode()).toBe("semantic");
 
-    expect(c.liveReasoningEffort()).toBe("minimal");
+    expect(c.liveReasoningEffort()).toBe("low");
     vi.stubEnv("LIVE_REALTIME_REASONING", "off");
     expect(c.liveReasoningEffort()).toBeNull();
     vi.stubEnv("LIVE_REALTIME_REASONING", "low");
@@ -536,7 +536,7 @@ describe("GET /api/live/config", () => {
     vi.stubEnv("LIVE_REALTIME", "on");
     vi.stubEnv("LIVE_MAX_SESSION_SEC", "200");
     const body = (await (await get()).json()) as ConfigBody;
-    expect(body).toEqual({ enabled: true, realtime: true, maxSessionSec: 200, warnBeforeSec: 60 });
+    expect(body).toEqual({ enabled: true, realtime: true, remoteVoice: true, maxSessionSec: 200, warnBeforeSec: 60 });
   });
 
   it("mock이면 reason mock, 키가 없으면 no_key", async () => {

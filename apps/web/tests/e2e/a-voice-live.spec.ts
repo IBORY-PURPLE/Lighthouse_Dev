@@ -69,6 +69,7 @@ interface Setup extends FakeLiveOptions {
   /** true면 POST /api/requests를 막지 않고 실제 서버로 보낸다(사례 2의 1건) */
   realRegister?: boolean;
   fromHome?: boolean;
+  remoteVoice?: boolean;
 }
 
 interface Live {
@@ -127,7 +128,7 @@ async function openLive(page: Page, setup: Setup = {}): Promise<Live> {
   }
   if (setup.realtime) {
     await page.route("**/api/live/config", (route) =>
-      route.fulfill({ json: { enabled: true, realtime: true, maxSessionSec: 270, warnBeforeSec: 60 } }),
+      route.fulfill({ json: { enabled: true, realtime: true, remoteVoice: setup.remoteVoice, maxSessionSec: 270, warnBeforeSec: 60 } }),
     );
     await page.route("**/api/live/call*", (route) => {
       live.call.count += 1;
@@ -1007,6 +1008,54 @@ test.describe("/live 음성 도우미 화면", () => {
     await emit(page, { type: "input_audio_buffer.committed", item_id: itemId });
     await emit(page, { type: "conversation.item.input_audio_transcription.completed", item_id: itemId, transcript });
   }
+
+  test("Realtime 음성으로 첫 안내, 요약과 접수 번호를 한 통화에서 읽는다", async ({ page }) => {
+    const live = await openLive(page, { realtime: true, remoteVoice: true });
+    await startConversation(page);
+    await expect.poll(() => live.call.count, POLL).toBe(1);
+    expect(await spokenOf(page)).toEqual([]);
+    await page.evaluate(() => window.__fakeLive.rtc.open());
+
+    type ScriptRequest = {
+      event_id: string;
+      response: { conversation: "none"; input: { content: { text: string }[] }[] };
+    };
+    const scripts = async () => (await sentOf(page))
+      .filter((event) => (event.response as ScriptRequest["response"] | undefined)?.conversation === "none") as unknown as ScriptRequest[];
+    async function finishScript(number: number, expected: RegExp) {
+      await expect.poll(async () => (await scripts()).length, POLL).toBe(number);
+      const request = (await scripts())[number - 1];
+      const transcript = request.response.input[0].content[0].text;
+      expect(transcript).toMatch(expected);
+      const response = { id: `resp_script_${number}`, status: "completed", metadata: { lighthouse_script: request.event_id } };
+      await emit(page, { type: "response.created", response });
+      await emit(page, { type: "response.output_audio_transcript.done", response_id: response.id, transcript });
+      await emit(page, { type: "response.done", response });
+      expect(await micEnabled(page)).toBe(false);
+      await emit(page, { type: "output_audio_buffer.stopped", response_id: response.id });
+    }
+
+    await finishScript(1, /어떤 상품을 찾고 계세요/);
+    await expect.poll(() => micEnabled(page), POLL).toBe(true);
+    await userSpeaks(page, "product-voice", "검정색 소니 헤드폰의 노이즈 캔슬링 성능이 궁금해요");
+    await expectState(page, "thinking");
+    await emit(page, { type: "response.created" });
+    await emit(page, { type: "response.done", response: { status: "completed", output: [{
+      type: "function_call", name: "confirm_request", call_id: "call-confirm",
+      arguments: JSON.stringify({ product: "소니 헤드폰", info: "노이즈 캔슬링 성능", options: "검정색" }),
+    }] } });
+    await finishScript(2, CONFIRM_RE);
+    await expectState(page, "confirming");
+    await expect.poll(() => micEnabled(page), POLL).toBe(true);
+    await userSpeaks(page, "approval-voice", "네");
+    await expectState(page, "done");
+    expect(live.register).toHaveLength(1);
+    expect(live.hangup).toHaveLength(0);
+    await finishScript(3, DONE_RE);
+    await expect.poll(() => live.hangup.length, POLL).toBe(1);
+    expect(live.call.count).toBe(1);
+    expect(await spokenOf(page)).toEqual([]);
+  });
 
   test("사례 15 가짜 Realtime", async ({ page }) => {
     const live = await openLive(page, { realtime: true });

@@ -53,6 +53,8 @@ export interface LiveEngine {
   cancelListen(discard: boolean): void;
   respond(turn: { text: string; source: "voice" | "text" }, history: LiveTurn[]): void;  // history에는 이번 말이 없다
   cancelResponse(): void;                           // 답 요청을 끊고 AI 소리를 멈춘다
+  speakScript?(text: string, exact: boolean, onEnd: (success: boolean) => void): boolean;
+  cancelScript?(): void;
   toolResult(callId: string, output: object, respond: boolean): void;  // fallback은 아무 일도 하지 않는다
   setRate(rate: "slow" | "normal" | "fast"): void;
   close(): void;                                    // 여러 번 불러도 안전

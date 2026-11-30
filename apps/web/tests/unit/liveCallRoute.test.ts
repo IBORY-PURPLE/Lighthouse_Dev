@@ -349,10 +349,10 @@ describe("POST /api/live/call 성공과 세션 설정", () => {
     await makeCall();
     const sent = sentSession() as unknown as LooseSession;
     expect(sent.type).toBe("realtime");
-    expect(sent.model).toBe("gpt-realtime-2.1-mini");
+    expect(sent.model).toBe("gpt-realtime-2.1");
     expect(sent.instructions).toBe(LIVE_REALTIME_INSTRUCTIONS);
     expect(sent.output_modalities).toEqual(["audio"]);
-    expect(sent.reasoning).toEqual({ effort: "minimal" });
+    expect(sent.reasoning).toEqual({ effort: "low" });
     expect(sent.tools).toHaveLength(3);
     expect(sent.tools).toEqual(JSON.parse(JSON.stringify(LIVE_TOOLS)));
     expect(sent.tools.map((t: { name: string }) => t.name)).toEqual(["confirm_request", "register_request", "end_conversation"]);

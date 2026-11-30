@@ -254,7 +254,7 @@ interface Ctx {
  * 접수 뒤의 [요청 목록 보기] 링크(답을 들으러 가는 유일한 길), 작은 '기록 중' 표시(QA 진행자 확인용).
  * full이 참이면 예전 화면 전체를 그린다(화면 시험과 진행자 점검용).
  */
-export function LiveConversation({ full = false }: { full?: boolean }) {
+export function LiveConversation({ full = false, remoteVoice = false }: { full?: boolean; remoteVoice?: boolean }) {
   const router = useRouter();
   const [store] = useState(createStore);
   const state = useSyncExternalStore(store.subscribe, store.getState, store.getServerState);
@@ -426,6 +426,7 @@ export function LiveConversation({ full = false }: { full?: boolean }) {
         visit: readVisits(storage) > 0 ? "returning" : "first",
         tts: speaker.available,
         speechAvailable: getSpeechRecognitionCtor(win) !== null,
+        remoteVoice,
       }),
     );
     ctxRef.current = { runner, earcons };
@@ -434,13 +435,18 @@ export function LiveConversation({ full = false }: { full?: boolean }) {
 
     let cancelled = false;
     void fetch("/api/live/config", { cache: "no-store" })
-      .then((r) => (r.ok ? (r.json() as Promise<{ realtime?: unknown; advance?: unknown; log?: unknown } | null>) : null))
+      .then((r) => (r.ok ? (r.json() as Promise<{ realtime?: unknown; remoteVoice?: unknown; advance?: unknown; log?: unknown } | null>) : null))
       .then((data) => {
         if (cancelled) return;
         liveLog.setMode(data?.log === "all" ? "all" : data?.log === "label" ? "label" : null);
         // 서버가 200으로 답했는데 log가 없으면 기록이 꺼졌거나 기간이 끝난 것이다. 기억해 둔 표지를 지운다(네트워크 실패·200이 아닌 응답에서는 지우지 않는다).
         if (data && typeof data === "object" && data.log !== "all" && data.log !== "label") forgetLiveLogLabel(storage);
-        if (data) runner.dispatch({ type: "CONFIG", realtime: data.realtime === true, ...(data.advance === "manual" ? { advance: "manual" as const } : {}) });
+        if (data) runner.dispatch({
+          type: "CONFIG",
+          realtime: data.realtime === true,
+          ...(typeof data.remoteVoice === "boolean" ? { remoteVoice: data.remoteVoice } : {}),
+          ...(data.advance === "manual" ? { advance: "manual" as const } : {}),
+        });
       })
       .catch(() => {
         if (!cancelled) liveLog.setMode(null);
@@ -506,7 +512,7 @@ export function LiveConversation({ full = false }: { full?: boolean }) {
       liveLog.dispose();
       runner.dispose();
     };
-  }, [store, activateMain, exitNow]);
+  }, [store, activateMain, exitNow, remoteVoice]);
 
   // 들어오면 화면 낭독기가 소개를 한 번 읽는다. 알림 칸은 화면이 뜬 뒤에 글이 들어와야 읽히므로 잠깐 뒤에 채운다.
   useEffect(() => {
