@@ -865,7 +865,7 @@ test.describe("/live 음성 도우미 화면", () => {
     await expectState(page, "listening");
     expect(live.chat).toHaveLength(1);
 
-    // '끝내기'라고 하면 바로 끝내고, 마침 안내를 다 읽은 뒤 /live 처음 상태로 돌아간다.
+    // '끝내기'라고 하면 바로 끝내고, 마침 안내를 다 읽은 뒤 상품 요청 화면(/request)으로 옮겨 간다(2026-12-01 이용자 요청).
     await whenListening(page);
     await holdTts(page);
     await page.evaluate(() => window.__fakeLive.rec.say("끝내기"));
@@ -873,8 +873,8 @@ test.describe("/live 음성 도우미 화면", () => {
     await heard(page, script("endedHomeUnsent"));
     expect(live.chat).toHaveLength(1);
     await releaseTts(page);
-    await expectState(page, "idle");
-    await expect(page.getByRole("button", { name: BUTTONS.start, exact: true })).toBeVisible();
+    await expect(page).toHaveURL(/\/request$/);
+    await expect(page.getByRole("heading", { level: 1, name: "상품 요청" })).toBeVisible();
   });
 
   // ---- 사례 11 글자 모드 ----

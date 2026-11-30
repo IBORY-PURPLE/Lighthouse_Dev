@@ -790,7 +790,7 @@ function runCommand(c: Cx, cmd: LocalCommand): void {
   }
 }
 
-/** 말로 끝냈다('끝내기'). 보내는 중이 아니면 마침 안내 뒤 화면이 /live 처음 상태로 돌아간다(화면이 이 대본 id를 보고 돌아간다). */
+/** 말로 끝냈다('끝내기'). 보내는 중이 아니면 마침 안내 뒤 화면이 상품 요청 화면(/request)으로 옮겨 간다(화면이 이 대본 id를 보고 옮긴다). */
 function endToHome(c: Cx): void {
   const s = c.s;
   if (s.sendPending) enterEnded(c);
