@@ -19,6 +19,7 @@ import { useRouter } from "next/navigation";
 import { flushSync } from "react-dom";
 import { StatusRegion } from "@/components/StatusRegion";
 import { BUTTONS, COMMAND_GUIDE, ENDED_HOME_SPEAKING } from "@/lib/liveCommands";
+import { createLevelMeter, liveStream, onLiveStreams, smoothLevel, type LevelMeter } from "@/lib/liveAudioLevel";
 import { createEarconPlayer } from "@/lib/liveEarcons";
 import type { EarconPlayer, EngineKind } from "@/lib/liveEngine";
 import { createFallbackEngine } from "@/lib/liveFallbackEngine";
@@ -281,6 +282,8 @@ export function LiveConversation({ full = false, remoteVoice = false }: { full?:
   const listLinkRef = useRef<HTMLAnchorElement>(null);
   const textRef = useRef<HTMLTextAreaElement>(null);
   const ctxRef = useRef<Ctx | null>(null);
+  const orbRef = useRef<HTMLSpanElement>(null);
+  const meterRef = useRef<LevelMeter | null>(null);
   const pushedRef = useRef(false);            // 브라우저 기록에 우리 항목이 있는가(8.2절)
   const gestureRef = useRef<GestureState>(GESTURE_IDLE);
   const holdTimerRef = useRef<number | null>(null);
@@ -338,6 +341,35 @@ export function LiveConversation({ full = false, remoteVoice = false }: { full?:
     else ctx.runner.dispatch({ type: "EXIT" });
   }, []);
 
+  // 오브 크기를 마이크·AI 목소리 크기에 맞춘다(2026-11-30 이용자 결정). 소리 스트림이 있을 때만 프레임마다 읽는다.
+  // CSS 변수만 바꾸고 React 상태는 건드리지 않는다. 오브는 aria-hidden이라 낭독기는 이 변화를 모른다.
+  useEffect(() => {
+    const win = window;
+    const meter = createLevelMeter(win);
+    meterRef.current = meter;
+    const reduce = win.matchMedia?.("(prefers-reduced-motion: reduce)");
+    let raf = 0;
+    let level = 0;
+    const tick = () => {
+      raf = 0;
+      const next = smoothLevel(level, reduce?.matches ? 0 : meter.read());
+      if (Math.abs(next - level) > 0.004 || (next === 0 && level !== 0)) {
+        orbRef.current?.style.setProperty("--orb-level", next.toFixed(3));
+      }
+      level = next;
+      if (liveStream("mic") || liveStream("ai") || level > 0) raf = win.requestAnimationFrame(tick);
+    };
+    const wake = () => { if (raf === 0) raf = win.requestAnimationFrame(tick); };
+    const off = onLiveStreams(wake);
+    wake();
+    return () => {
+      off();
+      if (raf !== 0) win.cancelAnimationFrame(raf);
+      meter.dispose();
+      meterRef.current = null;
+    };
+  }, []);
+
   // 마운트: 실행기를 만들고 문서 전체 사건을 잇는다.
   useEffect(() => {
     const win = window;
@@ -348,7 +380,8 @@ export function LiveConversation({ full = false, remoteVoice = false }: { full?:
     const haptic = createHaptic(win);
     // 말할 차례(띵)와 말이 넘어간 때에는 진동도 낸다. 신호음이 안 들릴 때가 있다.
     const earcons: EarconPlayer = {
-      unlock: () => rawEarcons.unlock(),
+      // 오브 크기 측정기도 같은 단추 누름 안에서 깨운다(iOS는 사용자 동작 안에서만 오디오 분석을 연다).
+      unlock: () => { rawEarcons.unlock(); meterRef.current?.unlock(); },
       play: (name) => {
         if (name === "turn" || name === "confirm") haptic("turn");
         else if (name === "sent") haptic("sent");
@@ -753,12 +786,10 @@ export function LiveConversation({ full = false, remoteVoice = false }: { full?:
         onClick={onMainClick}
       >
         {/* 음성 모션(오브). 장식이라 낭독기에는 숨긴다. 단추 이름은 뒤의 글자다. */}
-        <span className={styles.orb} aria-hidden="true">
-          <span />
-          <span />
-          <span />
-          <span />
-          <span />
+        <span ref={orbRef} className={styles.orb} aria-hidden="true">
+          <span className={styles.cloud} />
+          <span className={styles.cloud} />
+          <span className={styles.cloud} />
         </span>
         <span className={styles.mainLabel}>{spec.label}</span>
       </button>
