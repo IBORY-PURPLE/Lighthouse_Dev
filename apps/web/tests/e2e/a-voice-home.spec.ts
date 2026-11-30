@@ -27,7 +27,7 @@ test("홈 카드 두 개가 좁은 화면과 데스크톱에서 같은 폭으로
 });
 
 test.describe("/ 이용자 홈과 요청 목록", () => {
-  test("홈에서 상품 요청 안내를 읽고 같은 주소에서 음성 대화를 시작한다", async ({ page }) => {
+  test("홈에서 상품 요청 안내를 읽고 /live 음성 대화 화면으로 이동한다", async ({ page }) => {
     await installFakeLive(page);
     await page.goto("/");
     await expect(page).toHaveTitle("LightHouse · 홈");
@@ -51,14 +51,14 @@ test.describe("/ 이용자 홈과 요청 목록", () => {
     await page.getByRole("link", { name: "뒤로 돌아가기" }).click();
     await expect(request).toBeVisible();
 
+    // 시작은 /live로 페이지를 옮긴다(PR #73까지와 같은 길). /request에서는 대화가 시작되지 않는다.
     await request.click();
-    const start = page.getByRole("button", { name: "음성 요청 시작하기" });
-    await expect(start).toBeEnabled();
+    const start = page.getByRole("link", { name: "음성 요청 시작하기" });
+    await expect(start).toHaveAttribute("href", "/live");
     await start.press("Enter");
+    await expect(page).toHaveURL(/\/live$/);
     await expect(surface(page)).toBeVisible();
-    await expect(surface(page)).not.toHaveAttribute("data-live-state", "idle");
-    await expect(surface(page).locator("button").first()).toBeFocused();
-    await expect(page).toHaveURL(/\/request$/);
+    await expect(surface(page)).toHaveAttribute("data-live-state", "idle");
     expect(page.context().pages()).toHaveLength(1);
 
     await page.goto("/");

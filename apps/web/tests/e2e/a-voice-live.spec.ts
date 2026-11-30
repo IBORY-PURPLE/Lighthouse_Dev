@@ -139,8 +139,8 @@ async function openLive(page: Page, setup: Setup = {}): Promise<Live> {
   } else if (setup.fromHome) {
     await page.goto("/");
     await page.getByRole("link", { name: "상품 요청", exact: true }).click();
-    await page.getByRole("button", { name: "음성 요청 시작하기" }).click();
-    await expect(page).toHaveURL(/\/request$/);
+    await page.getByRole("link", { name: "음성 요청 시작하기" }).click();
+    await expect(page).toHaveURL(/\/live$/);
   } else {
     await page.goto("/live");
   }
@@ -272,8 +272,7 @@ test.describe("/live 음성 도우미 화면", () => {
       return route.fulfill({ response });
     });
 
-    await whenListening(page);
-    await expectState(page, "listening");
+    await startAndListen(page);
     await recordName();
     for (const answer of ANSWERS) {
       await sayLive(page, answer);

@@ -1,11 +1,8 @@
 import Link from "next/link";
 import styles from "./request.module.css";
 
-export function RequestGuide({ manual, onStart, ready }: {
-  manual: boolean;
-  onStart?: () => void;
-  ready?: boolean;
-}) {
+/** 상품 요청 안내. 시작은 /live로 페이지를 옮겨 한다(PR #73까지와 같은 길. 제자리 시작은 2026-11-30 실기기에서 통화가 되지 않아 되돌림). */
+export function RequestGuide({ manual, live }: { manual: boolean; live: boolean }) {
   const commands = [
     ["대화 끝내기", "‘끝내기’라고 말하면 대화를 끝내요."],
     ["다음 단계로 이동", manual
@@ -36,10 +33,9 @@ export function RequestGuide({ manual, onStart, ready }: {
         </ul>
       </section>
 
-      {onStart ? (
-        <button className={styles.start} type="button" onClick={onStart} disabled={!ready}>
-          음성 요청 시작하기
-        </button>
+      {live ? (
+        // Link가 아닌 a: 화면 안 이동이 아니라 /live를 새로 불러온다(73까지와 같은 시작 조건).
+        <a className={styles.start} href="/live">음성 요청 시작하기</a>
       ) : (
         <p>지금은 음성 도우미를 쓸 수 없어요.</p>
       )}
