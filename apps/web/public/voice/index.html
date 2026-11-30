@@ -19,13 +19,17 @@
       <h1 class="sr-only" id="home-title" tabindex="-1">LightHouse 상품 요청 서비스</h1>
       <p class="home-lead">상품을 요청하거나 내 구매 요청 목록을 확인할 수 있어요.</p>
       <div class="home-choices">
-        <a class="home-choice" href="/request" aria-labelledby="new-request-title" aria-describedby="new-request-help">
+        <a class="home-choice home-choice-request" href="/request" aria-labelledby="new-request-title" aria-describedby="new-request-help">
+          <svg class="home-choice-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><rect x="9" y="2.5" width="6" height="11.5" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5v4M8.5 21.5h7"/></svg>
           <span class="home-choice-name" id="new-request-title">상품 요청</span>
           <span class="home-choice-help" id="new-request-help">AI와 음성으로 대화해 원하는 상품을 봉사자에게 요청할 수 있어요.</span>
+          <span class="home-choice-pill" aria-hidden="true">요청하기</span>
         </a>
         <button class="home-choice home-choice-list" type="button" data-screen="list" aria-labelledby="request-list-title" aria-describedby="request-list-help">
+          <svg class="home-choice-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><rect x="4.5" y="3" width="15" height="18" rx="3"/><path d="M8.5 8.5h7M8.5 12h7M8.5 15.5h4"/></svg>
           <span class="home-choice-name" id="request-list-title">내 구매 요청 목록</span>
           <span class="home-choice-help" id="request-list-help">요청한 상품의 진행 상황과 봉사자 리뷰를 확인할 수 있어요.</span>
+          <span class="home-choice-pill" aria-hidden="true">확인하기</span>
         </button>
       </div>
     </section>

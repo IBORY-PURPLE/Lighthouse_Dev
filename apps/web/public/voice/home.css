@@ -29,36 +29,96 @@
   gap: 1rem;
 }
 
+/* 토스식 카드 버튼: 파스텔 배경, 색 제목, 알약 버튼, 누르면 살짝 줄어듦.
+   글자색은 배경 위 명암비 4.5:1 이상인 값만 쓴다. */
 .home-choice {
+  --tint: #fff0f0;
+  --tint-hover: #ffe4e4;
+  --main: #d22030;
+  --main-press: #b81b29;
+  --help: #9e3a42;
   display: grid;
   box-sizing: border-box;
   width: 100%;
-  min-height: 9.375rem;
+  min-height: 13rem;
   align-content: center;
-  gap: 0.8rem;
-  padding: 1.25rem;
-  border: 2px solid #20a75a;
-  border-radius: 1rem;
-  background: #eaf9f0;
-  color: #19263a;
+  justify-items: center;
+  gap: 0.55rem;
+  padding: 1.6rem 1.25rem 1.5rem;
+  border: 0;
+  border-radius: 1.75rem;
+  background: var(--tint);
+  color: var(--main);
   font: inherit;
   text-align: center;
   text-decoration: none;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform 0.12s ease, background-color 0.15s ease;
 }
 
 .home-choice-list {
-  border-color: #417bff;
-  background: #eaf2ff;
+  --tint: #ebf3ff;
+  --tint-hover: #dde9fd;
+  --main: #1b64da;
+  --main-press: #1653b8;
+  --help: #3a5a8c;
+}
+
+.home-choice:hover {
+  background: var(--tint-hover);
+}
+
+.home-choice:active {
+  transform: scale(0.97);
+}
+
+.home-choice-icon {
+  width: 2.5rem;
+  height: 2.5rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 .home-choice-name {
-  font-size: 1.3rem;
+  font-size: 1.45rem;
   font-weight: 800;
+  letter-spacing: -0.01em;
 }
 
 .home-choice-help {
-  color: #566780;
+  max-width: 17rem;
+  color: var(--help);
   line-height: 1.55;
+  word-break: keep-all;
+}
+
+.home-choice-pill {
+  margin-top: 0.65rem;
+  padding: 0.7rem 1.6rem;
+  border-radius: 999px;
+  background: var(--main);
+  color: #fff;
+  font-size: 1.05rem;
+  font-weight: 700;
+  transition: background-color 0.15s ease;
+}
+
+.home-choice:active .home-choice-pill {
+  background: var(--main-press);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .home-choice,
+  .home-choice-pill {
+    transition: none;
+  }
+
+  .home-choice:active {
+    transform: none;
+  }
 }
 
 @media (max-width: 27rem) {
