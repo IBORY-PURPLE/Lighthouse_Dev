@@ -89,9 +89,9 @@ describe("대본 표", () => {
   it("끼워 넣는 값이 들어간다", () => {
     expect(script("registered", { n: 7 })).toContain("접수 번호는 7번이에요");
     expect(script("rateLimited", { s: 12 })).toContain("12초 뒤에");
-    expect(script("confirmAgain", { summary: "제품은 TV." })).toBe("제품은 TV. 이 내용으로 봉사자에게 보낼까요? 이제 천천히 답변해 주세요.");
+    expect(script("confirmAgain", { summary: "제품은 TV." })).toBe("제품은 TV. 이 내용으로 봉사자에게 보낼까요? 수정을 말하면 수정을 반영할게요. 이제 천천히 답변해 주세요.");
     expect(script("confirmRetell", { summary: "제품은 TV." })).toBe(
-      "요약을 다시 들려 드릴게요. 제품은 TV. 이 내용으로 봉사자에게 보낼까요? 이제 천천히 답변해 주세요.",
+      "요약을 다시 들려 드릴게요. 제품은 TV. 이 내용으로 봉사자에게 보낼까요? 수정을 말하면 수정을 반영할게요. 이제 천천히 답변해 주세요.",
     );
   });
 

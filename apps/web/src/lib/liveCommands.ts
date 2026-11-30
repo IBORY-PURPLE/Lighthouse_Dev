@@ -34,6 +34,8 @@ export const BUTTONS = {
  * 이용자는 이 말이 끝난 것을 듣고 답을 시작한다.
  */
 export const ANSWER_CUE = "이제 천천히 답변해 주세요.";
+/** 요약 확인 질문 뒤에 꼭 붙이는 말(2026-12-01 이용자 요청). 바꾸지 않는다. */
+export const EDIT_CUE = "수정을 말하면 수정을 반영할게요.";
 export const SPEAK_CUE = "이제 천천히 말씀해 주세요.";
 
 /** 말로 끝냈을 때의 마침 대본 id. 화면은 이 대본을 다 읽으면 /live 처음 상태로 돌아간다. */
