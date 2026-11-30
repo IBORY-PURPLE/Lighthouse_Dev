@@ -17,7 +17,6 @@ import {
 } from "react";
 import { useRouter } from "next/navigation";
 import { flushSync } from "react-dom";
-import { RequestGuide } from "@/app/request/RequestGuide";
 import { StatusRegion } from "@/components/StatusRegion";
 import { BUTTONS, COMMAND_GUIDE, ENDED_HOME_SPEAKING } from "@/lib/liveCommands";
 import { createEarconPlayer } from "@/lib/liveEarcons";
@@ -255,10 +254,7 @@ interface Ctx {
  * 접수 뒤의 [요청 목록 보기] 링크(답을 들으러 가는 유일한 길), 작은 '기록 중' 표시(QA 진행자 확인용).
  * full이 참이면 예전 화면 전체를 그린다(화면 시험과 진행자 점검용).
  */
-export function LiveConversation({ full = false, requestGuide }: {
-  full?: boolean;
-  requestGuide?: { manual: boolean };
-}) {
+export function LiveConversation({ full = false }: { full?: boolean }) {
   const router = useRouter();
   const [store] = useState(createStore);
   const state = useSyncExternalStore(store.subscribe, store.getState, store.getServerState);
@@ -268,8 +264,6 @@ export function LiveConversation({ full = false, requestGuide }: {
   const [statusText, setStatusText] = useState("");
   const [alertText, setAlertText] = useState("");
   const [typed, setTyped] = useState("");
-  const hasStartGuide = requestGuide !== undefined;
-  const [startGuideReady, setStartGuideReady] = useState(false);
   /** ? 단추로 여는 말 명령 안내. */
   const [guideOpen, setGuideOpen] = useState(false);
   const guideOpenRef = useRef(false);         // 초점 이동을 막을지 볼 때 쓴다(패널을 읽는 중에 큰 단추로 끌려가지 않게)
@@ -439,10 +433,7 @@ export function LiveConversation({ full = false, requestGuide }: {
     mainRef.current?.focus(); // 22절 1: 열리면 큰 단추에 초점이 있다.
 
     let cancelled = false;
-    void fetch("/api/live/config", {
-      cache: "no-store",
-      signal: hasStartGuide && typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(5000) : undefined,
-    })
+    void fetch("/api/live/config", { cache: "no-store" })
       .then((r) => (r.ok ? (r.json() as Promise<{ realtime?: unknown; advance?: unknown; log?: unknown } | null>) : null))
       .then((data) => {
         if (cancelled) return;
@@ -453,9 +444,6 @@ export function LiveConversation({ full = false, requestGuide }: {
       })
       .catch(() => {
         if (!cancelled) liveLog.setMode(null);
-      })
-      .finally(() => {
-        if (hasStartGuide && !cancelled) setStartGuideReady(true);
       });
 
     const onPopState = () => {
@@ -467,7 +455,6 @@ export function LiveConversation({ full = false, requestGuide }: {
       if (doc.visibilityState === "hidden") liveLog.flush(true);
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (hasStartGuide && runner.getState().phase === "idle") return;
       if (e.key === "Escape") {
         e.preventDefault();
         exitNow();
@@ -519,7 +506,7 @@ export function LiveConversation({ full = false, requestGuide }: {
       liveLog.dispose();
       runner.dispose();
     };
-  }, [store, activateMain, exitNow, hasStartGuide]);
+  }, [store, activateMain, exitNow]);
 
   // 들어오면 화면 낭독기가 소개를 한 번 읽는다. 알림 칸은 화면이 뜬 뒤에 글이 들어와야 읽히므로 잠깐 뒤에 채운다.
   useEffect(() => {
@@ -717,15 +704,6 @@ export function LiveConversation({ full = false, requestGuide }: {
   const draft = state.draft;
   // 말 명령 안내는 대화가 멈춰 있을 때만 보인다. 대화 중(마이크가 열릴 수 있는 때)에는 DOM에 두지 않는다.
   const guideShown = guideOpen && !active;
-
-  if (requestGuide && state.phase === "idle") {
-    const startFromGuide = () => {
-      if (!startGuideReady || ctxRef.current?.runner.getState().phase !== "idle") return;
-      startLike({ type: "START" });
-      window.requestAnimationFrame(() => mainRef.current?.focus());
-    };
-    return <RequestGuide manual={requestGuide.manual} onStart={startFromGuide} ready={startGuideReady} />;
-  }
 
   return (
     <main
