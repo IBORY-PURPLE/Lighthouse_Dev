@@ -1913,7 +1913,7 @@ describe("확인 동의와 끝내기 답(A11·A36·A13)", () => {
     expect(other.state.phase).toBe("thinking");
     expect(other.state.ask).toBeNull();
   });
-  it("'끝내기'라고 하면 되묻지 않고 바로 끝내고, 메인 화면으로 돌아간다는 마침 안내를 읽는다. 단추로 끝내면 예전 안내 그대로다", () => {
+  it("'끝내기'라고 하면 되묻지 않고 바로 끝내고, 상품 요청 화면으로 돌아간다는 마침 안내를 읽는다. 단추로 끝내면 예전 안내 그대로다", () => {
     const home = new Set(["endedHome", "endedHomeRegistered", "endedHomeUnsent"]);
     for (const said of ["끝내기", "끝내기요"]) {
       const end = run(atArmed().state, { type: "USER_TURN_END", text: said, transcribed: true });
