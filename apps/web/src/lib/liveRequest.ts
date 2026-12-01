@@ -64,9 +64,13 @@ export function toLiveRequest(draft: LiveDraft, cid: string): LiveRequestBody | 
   const product = cutText(draft.product.trim(), ANSWER_MAX);
   if (!product) return null;
   const budgetText = draft.budget.trim();
+  const conditions = draft.conditions ?? [];
+  // 조건 답의 "상관없어요"는 새 제품·중고 이야기가 아니므로, 새 제품·중고를 말한 답만 상태 판단에 넣는다.
+  const conditionText = conditions.map((c) => c.answer).filter((a) => /중고|신품|미개봉|새\s?(?:제품|상품|것|거)/.test(a)).join(" ");
   const qa = [
     { q: "원하는 제품", a: draft.product },
     { q: "알고 싶은 정보", a: draft.info },
+    ...conditions.map((c) => ({ q: c.label, a: c.answer })),
     { q: "원하는 옵션", a: draft.options },
     { q: "예산", a: draft.budget },
   ]
@@ -76,7 +80,7 @@ export function toLiveRequest(draft: LiveDraft, cid: string): LiveRequestBody | 
     clientRequestId: cid,
     product,
     budget: cutText(budgetText, ANSWER_MAX) || UNDECIDED,
-    condition: conditionOf(`${draft.options} ${draft.budget}`),
+    condition: conditionOf(`${conditionText} ${draft.options} ${draft.budget}`),
     details: { summary: cutText(draft.summary, SUMMARY_MAX), qa },
   };
 }

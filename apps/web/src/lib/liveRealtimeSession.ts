@@ -33,6 +33,9 @@ export const CALL_ID_PATTERN = /^[A-Za-z0-9._~-]{1,200}$/;
  */
 const MANUAL_SILENCE_MS = 800;
 
+/** '다음' 방식의 받아 적기 힌트. 짧게 둔다(길면 힌트 글이 받아 적기에 섞일 수 있다). */
+export const TRANSCRIBE_PROMPT_MANUAL = "상품을 요청하는 한국어 대화입니다. 이용자는 말을 마치면 '다음'이라고 말합니다.";
+
 export type RealtimeRate = "slow" | "normal" | "fast";
 const SPEED: Record<RealtimeRate, number> = { slow: 0.85, normal: 1.0, fast: 1.2 };
 
@@ -61,7 +64,12 @@ export function buildRealtimeSession(o?: { rate?: RealtimeRate }): object {
     ...(effort === null ? {} : { reasoning: { effort } }),
     audio: {
       input: {
-        transcription: { model: "gpt-transcribe", ...(language ? { language } : {}) },
+        transcription: {
+          model: "gpt-transcribe",
+          ...(language ? { language } : {}),
+          // '다음' 방식에서 넘기는 말 '다음'이 "마음", "아 음"으로 적히는 일이 있었다(2026-11-30 실기기 기록). 받아 적기에 이 낱말을 알려 준다.
+          ...(liveAdvanceMode() === "manual" ? { prompt: TRANSCRIBE_PROMPT_MANUAL } : {}),
+        },
         noise_reduction: { type: "near_field" },
         turn_detection: turnDetection,
       },

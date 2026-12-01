@@ -88,7 +88,10 @@ export function matchLocalCommand(text: string): LocalCommand | null {
 }
 
 // '다음' 방식(LIVE_ADVANCE=manual): 이용자가 이 말을 해야 모은 말을 AI에게 넘긴다. 말 명령(COMMANDS)과 달리 다른 말 끝에 붙어도 듣는다.
-const NEXT_RE = /^(?:다음(?:단계|질문|으로|거)?(?:넘어가|넘어갈게|갈게|가)?|넘어가|넘어갈게|다했어|다말했어|이상이에요|이상입니다)(?:요|줘|줘요|주세요|자|죠)?$/;
+// 받아 적기가 '다음'을 잘못 적은 말도 받는다: 실기기 기록(2026-11-30)에서 이용자가 '다음'이라고 했는데 "마음", "아 음"으로 적혔다.
+// 글 전체이거나 끝에 붙었을 때만 넘기므로 "마음에 들어요" 같은 말은 내용으로 남는다.
+const NEXT_HEARD = "(?:다음|마음|다움|따음|타음|다믐|아음)";
+const NEXT_RE = new RegExp(`^(?:${NEXT_HEARD}(?:단계|질문|으로|거)?(?:넘어가|넘어갈게|갈게|가)?|넘어가|넘어갈게|다했어|다말했어|이상이에요|이상입니다)(?:요|줘|줘요|주세요|자|죠)?$`);
 const NEXT_TAIL_MAX = 3;
 /** 안내 문구에 적는 대표 낱말. */
 export const NEXT_WORD = "다음";
@@ -115,11 +118,16 @@ export function hasQuestion(text: string): boolean {
   return /[?？]/.test(text);
 }
 
-const YES = new Set(["네", "네네", "넵", "예", "예예", "응", "그래", "그래요", "좋아", "좋아요", "좋습니다", "맞아", "맞아요", "맞습니다", "오케이", "ok"]);
-const SEND = /^(보내|등록|접수|전달)(해|해요|해줘|해줘요|해주세요|줘|줘요|주세요|주십시오|세요|요)?$/;
-const FILLER = new Set(["이대로", "그대로", "그렇게", "그걸로", "다시", "해", "줘", "주세요", "해주세요", "해줘", "부탁해", "부탁해요", "부탁드려요", "부탁드립니다", "부탁합니다", "주십시오", "해주십시오", "음", "어", "아", "그럼", "그러면", "해요", "하세요", "해줘요"]);
+// '좋'·'좋네요': 인식기가 '좋아'를 잘라 적을 때가 있다(2026-11-30 실기기 기록 "네, 좋. 다음.").
+const YES = new Set(["네", "네네", "넵", "예", "예예", "응", "그래", "그래요", "좋", "좋아", "좋아요", "좋네요", "좋습니다", "맞아", "맞아요", "맞습니다", "오케이", "ok"]);
+// "보내죠", "보내줄래?", "보내도 돼요"처럼 보내 달라는 여러 끝맺음을 받는다(2026-12-01 실기기: "어 이렇게 보내죠", "어, 그렇게 보내줄래?"가
+// 동의로 잡히지 않아 AI가 보내기를 불러도 요약을 두 번 더 읽었다).
+const SEND = /^(?:보내|등록|접수|전달)(?:해|해요|해줘|해줘요|해주세요|해줄래|해줄래요|해주실래요|해주시겠어요|줘|줘요|주세요|주십시오|줄래|줄래요|주실래요|주시겠어요|주라|세요|요|죠|자|라|도돼|도돼요|도됩니다|면돼|면돼요|면됩니다)?$/;
+/** 물음꼴이지만 부탁인 끝맺음("보내줄래?", "보내 주시겠어요?"). */
+const SEND_ASK = /(?:줄래|주실래|주시겠)(?:요|어요)?$/;
+const FILLER = new Set(["이대로", "그대로", "그렇게", "그걸로", "이렇게", "이걸로", "요대로", "다시", "해", "줘", "주세요", "해주세요", "해줘", "부탁해", "부탁해요", "부탁드려요", "부탁드립니다", "부탁합니다", "주십시오", "해주십시오", "음", "어", "아", "그럼", "그러면", "해요", "하세요", "해줘요"]);
 // "그렇게 해 주세요", "이대로 부탁해요"처럼 가리키는 말 + 해 달라는 말이 함께 있으면 동의다(실호출 2026-11-24: 이 말이 동의로 잡히지 않아 대화가 헛돌았다).
-const DEICTIC = new Set(["이대로", "그대로", "그렇게", "그걸로"]);
+const DEICTIC = new Set(["이대로", "그대로", "그렇게", "그걸로", "이렇게", "이걸로", "요대로"]);
 const DO_IT = new Set(["해", "해요", "해줘", "해줘요", "해주세요", "하세요", "주세요", "줘", "부탁해", "부탁해요", "부탁드려요", "부탁드립니다", "부탁합니다", "주십시오", "해주십시오"]);
 // '괜찮아요'·'됐어요'는 혼자 쓰면 거절일 수 있다. FILLER가 아니라 POLITE에만 두어, 앞에 YES·SEND가 있고 AI도 동의로 본 경우에만 통과시킨다.
 const POLITE = new Set(["주시면", "주면", "돼요", "됩니다", "되겠어요", "해도", "좋겠어요", "감사합니다", "고마워요", "괜찮아요", "괜찮습니다", "됐어요", "됐습니다", "할게요"]);
@@ -144,10 +152,28 @@ function consentTokens(text: string): string[] {
   return out;
 }
 
-/** 물음표, 부정·덧붙임 낱말, 화면 낭독 말이 있으면 두 동의 판정이 모두 거짓이다. */
+/**
+ * 동의 판정 전에 글 끝의 '다음'을 뗀다. '다음' 방식에 익은 이용자는 "네, 좋아요. 다음"처럼 확인 답 끝에도 붙인다.
+ * 떼지 않으면 동의로 잡히지 않아 요약을 한 번 더 읽는다(2026-11-30 실기기 기록). '다음'만 있으면 동의가 아니다.
+ */
+function withoutNext(text: string): string {
+  const { content, next } = splitNext(text);
+  return next ? content : text;
+}
+
+/**
+ * "보내줄래?"처럼 물음표가 붙었지만 보내 달라는 부탁이다. 보내는 낱말이 부탁 끝맺음(줄래·주실래·주시겠)으로 끝나야 한다.
+ * "보낼까요?"·"네?"처럼 되묻는 말은 해당하지 않는다.
+ */
+export function isSendRequest(raw: string): boolean {
+  const tokens = consentTokens(withoutNext(raw).replace(/[?？]/g, ""));
+  return tokens.some((t) => SEND.test(t) && SEND_ASK.test(t));
+}
+
+/** 물음표(보내 달라는 부탁 물음은 빼고), 부정·덧붙임 낱말, 화면 낭독 말이 있으면 두 동의 판정이 모두 거짓이다. */
 function consentRejected(text: string): boolean {
   const t = text.normalize("NFKC").toLowerCase();
-  return hasQuestion(text) || NEGATIVE.test(t) || ECHO.test(t);
+  return (hasQuestion(text) && !isSendRequest(text)) || NEGATIVE.test(t) || ECHO.test(t);
 }
 
 const isAffirm = (t: string) => YES.has(t) || SEND.test(t);
@@ -156,7 +182,8 @@ const hasAffirm = (tokens: string[]) =>
   tokens.some(isAffirm) || (tokens.some((t) => DEICTIC.has(t)) && tokens.some((t) => DO_IT.has(t)));
 
 /** AI를 거치지 않고 바로 접수할 때 쓴다. 토큰이 모두 YES, SEND, FILLER이고 YES나 SEND가 하나 이상 있다. */
-export function isClearConsent(text: string): boolean {
+export function isClearConsent(raw: string): boolean {
+  const text = withoutNext(raw);
   if (consentRejected(text)) return false;
   const tokens = consentTokens(text);
   if (tokens.length === 0) return false;
@@ -165,7 +192,8 @@ export function isClearConsent(text: string): boolean {
 }
 
 /** AI가 동의라고 판단한 것을 한 번 더 거를 때만 쓴다. 허용 목록에 없는 낱말이 하나라도 있으면 거짓이다. */
-export function isPlausibleConsent(text: string): boolean {
+export function isPlausibleConsent(raw: string): boolean {
+  const text = withoutNext(raw);
   if (text.length > CONSENT_PLAUSIBLE_MAX) return false;
   if (consentRejected(text)) return false;
   const tokens = consentTokens(text);

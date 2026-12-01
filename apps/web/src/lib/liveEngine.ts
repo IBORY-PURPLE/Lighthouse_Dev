@@ -6,7 +6,12 @@ export type InputMode = "voice" | "text";
 export type LiveChatStatus = "asking" | "confirming" | "done" | "ended";
 
 /** 모은 내용. 모두 문자열이고 모르면 "". 길이는 SLOT_MAX(6.4절) 이하다. */
-export interface LiveSlots { product: string; info: string; options: string; budget: string }
+export interface LiveSlots {
+  product: string; info: string; options: string; budget: string;
+  /** Realtime의 필수 조건표에서 들은 답. 모델이 넘기는 값이 아니라 앱이 붙인다(liveConditions). */
+  conditions?: LiveConditionAnswer[];
+}
+export interface LiveConditionAnswer { label: string; answer: string }
 /** 확인받을 내용. summary는 AI가 아니라 앱이 칸으로 만든다(summaryOf). */
 export interface LiveDraft extends LiveSlots { summary: string }
 
@@ -41,6 +46,7 @@ export interface EngineStartContext {
   history: LiveTurn[];
   rate: "slow" | "normal" | "fast";
   stream?: MediaStream;        // Realtime만: 실행기가 받은 마이크
+  deferMic?: boolean;          // Realtime만: 마이크 없이 연결한다. 마이크는 attachMic으로 나중에 붙인다
   signal: AbortSignal;         // 끊기면 시작을 그만두고 스스로 닫는다
 }
 
@@ -55,6 +61,7 @@ export interface LiveEngine {
   cancelResponse(): void;                           // 답 요청을 끊고 AI 소리를 멈춘다
   speakScript?(text: string, exact: boolean, onEnd: (success: boolean) => void): boolean;
   cancelScript?(): void;
+  attachMic?(stream: MediaStream): Promise<boolean>;  // Realtime만: deferMic로 연결한 뒤 마이크를 붙인다. 붙이면 true
   toolResult(callId: string, output: object, respond: boolean): void;  // fallback은 아무 일도 하지 않는다
   setRate(rate: "slow" | "normal" | "fast"): void;
   close(): void;                                    // 여러 번 불러도 안전

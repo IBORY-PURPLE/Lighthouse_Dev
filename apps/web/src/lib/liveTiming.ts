@@ -34,6 +34,6 @@ export const REALTIME_IDLE_CLOSE_MS = 30_000;
 export const MAX_AI_FAILURES = 3;
 export const MAX_RATE_RETRIES = 2;
 export const RETRY_AFTER_CAP_MS = 30_000;
-export const MAX_RECONNECTS = 1;
+export const MAX_RECONNECTS = 0;                         // 세션 시간이 다 되면 저절로 다시 연결하지 않는다(한 번의 통화가 최대 10분, 2026-11-30)
 export const HISTORY_SEND_MAX = 34;                      // 서버 상한 36칸 미만에 맞춘다
 export const USER_TURN_MAX = 1_000;                      // 기록에 넣는 이용자 글 상한(서버 message 상한과 같다)
