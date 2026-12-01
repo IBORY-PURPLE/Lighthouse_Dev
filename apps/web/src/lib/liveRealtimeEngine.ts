@@ -8,6 +8,7 @@ import {
 } from "@/lib/liveRealtimeEvents";
 import { REALTIME_OPEN_TIMEOUT_MS, REALTIME_TURN_MAX_MS } from "@/lib/liveTiming";
 import { createRealtimeSpeech } from "@/lib/liveRealtimeSpeech";
+import { publishLiveStream } from "@/lib/liveAudioLevel";
 
 const DISCONNECT_GRACE_MS = 5_000;   // disconnected가 이만큼 이어지면 끊긴 것으로 본다(6.3절 8번)
 const CALL_PATH = "/api/live/call";
@@ -71,6 +72,8 @@ export function createRealtimeEngine(deps: RealtimeEngineDeps = {}): LiveEngine 
     closed = true;
     speech.dispose();
     clearTimers();
+    publishLiveStream("mic", null);   // 오브 크기 측정을 멈춘다
+    publishLiveStream("ai", null);
     if (abortSignal && abortListener) abortSignal.removeEventListener("abort", abortListener);
     abortListener = null;
     try { dc?.close(); } catch { /* 이미 닫힘 */ }
@@ -211,6 +214,7 @@ export function createRealtimeEngine(deps: RealtimeEngineDeps = {}): LiveEngine 
       return;
     }
     stream = ctx.stream;
+    publishLiveStream("mic", ctx.stream);   // 오브가 이용자 목소리 크기에 맞춰 움직인다
 
     try {
       const tracks = ctx.stream.getAudioTracks();
@@ -226,6 +230,7 @@ export function createRealtimeEngine(deps: RealtimeEngineDeps = {}): LiveEngine 
         const remote = e.streams[0];
         if (!remote || !audioEl) return;
         audioEl.srcObject = remote;
+        publishLiveStream("ai", remote);   // 오브가 AI 목소리 크기에 맞춰 움직인다
         void audioEl.play?.()?.catch?.(() => undefined);
       };
       pc.onconnectionstatechange = () => {
