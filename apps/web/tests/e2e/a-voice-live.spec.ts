@@ -11,6 +11,7 @@ import {
   installFakeLive,
   POLL,
   sayLive,
+  spokenAcross,
   spokenOf,
   surface,
   whenListening,
@@ -188,6 +189,16 @@ const releaseTts = (page: Page) =>
 const requestsStored = (page: Page) =>
   page.evaluate(() => JSON.parse(window.localStorage.getItem("lh-requests") ?? "[]") as { requestId?: string }[]);
 
+/** 주 프레임이 옮겨 간 주소를 모은다(접수 뒤 요청 목록 이동이 한 번뿐인지 본다). 페이지를 열기 전에 부른다. */
+function trackNavigations(page: Page): string[] {
+  const urls: string[] = [];
+  page.on("framenavigated", (frame) => {
+    if (frame === page.mainFrame()) urls.push(frame.url());
+  });
+  return urls;
+}
+const listUrls = (urls: string[]) => urls.filter((u) => /\/\?request=/.test(u));
+
 // ---------------------------------------------------------------- 시험
 
 test.describe("/live 음성 도우미 화면", () => {
@@ -254,6 +265,7 @@ test.describe("/live 음성 도우미 화면", () => {
     expect((await earconsOf(page)).length).toBe(earcons);
   });
   test("사례 2 홈에서 음성 대화·접수·목록 확인까지(실제 접수 1건)", async ({ page }) => {
+    const navigations = trackNavigations(page);
     const live = await openLive(page, { realRegister: true, fromHome: true });
     await page.screenshot({ path: "test-results/voice-live-from-home.png" });
     const main = await bigButton(page).elementHandle();
@@ -286,6 +298,8 @@ test.describe("/live 음성 도우미 화면", () => {
     const confirmSentence = spokenBefore.filter((t) => CONFIRM_RE.test(t)).at(-1) as string;
     expect(live.chat).toHaveLength(3);
 
+    // 접수 안내를 붙든다. 읽는 동안에는 /live에 머물고, 다 읽은 뒤에만 요청 목록으로 옮겨 간다(2026-11-30 이용자 요청).
+    await holdTts(page);
     await sayLive(page, "네");
     await heard(page, DONE_RE);
     await expectState(page, "done");
@@ -302,6 +316,7 @@ test.describe("/live 음성 도우미 화면", () => {
 
     const stored = await requestsStored(page);
     expect(stored[0]?.requestId).toBeTruthy();
+    const requestId = stored[0].requestId as string;
     const earcons = await earconsOf(page);
     for (const name of ["turn", "sent", "confirm", "done"]) expect(earcons).toContain(name);
 
@@ -312,16 +327,23 @@ test.describe("/live 음성 도우미 화면", () => {
     }
     expect(live.chat.map((r) => r.message)).toEqual([...ANSWERS]);
 
-    // 큰 단추의 이름은 대화 내내 '말하기'이고(마이크가 닫힌 때만 바뀐다), 같은 요소가 접수가 끝날 때까지 붙어 있다(22절 5 마).
+    // 큰 단추의 이름은 대화 내내 '말하기'이고(마이크가 닫힌 때만 바뀐다), 같은 요소가 접수 안내를 읽는 동안까지 붙어 있다(22절 5 마).
     expect(names).toEqual([BUTTONS.talk, BUTTONS.talk, BUTTONS.talk, BUTTONS.talk, BUTTONS.talk]);
     expect(await main?.evaluate((el) => el.isConnected)).toBe(true);
     expect(await main?.evaluate((el) => el === document.querySelector("[data-live-surface] button"))).toBe(true);
     await expect(bigButton(page)).toHaveAccessibleName(BUTTONS.newRequest);
+    expect(new URL(page.url()).pathname).toBe("/live"); // 안내를 다 읽기 전에는 옮겨 가지 않는다
+    expect(listUrls(navigations)).toEqual([]);
 
-    expect((await page.context().cookies()).filter((cookie) => cookie.name === "lh_device")).toHaveLength(1);
-    await page.getByRole("link", { name: BUTTONS.list }).click();
+    // 다 읽으면 요청 목록(/?request=<id>)으로 한 번 옮겨 간다. 접수 안내는 응답 뒤에 한 번만 읽혔다.
+    await releaseTts(page);
+    await expect(page).toHaveURL(new RegExp(String.raw`/\?request=${requestId}$`), POLL);
     await expect(page.locator("#list")).toBeVisible();
     await expect(page.locator("#requests .request-card").filter({ hasText: ANSWERS[0] })).toHaveCount(1);
+    expect(listUrls(navigations)).toHaveLength(1);
+    expect((await spokenAcross(page)).filter((t) => DONE_RE.test(t))).toHaveLength(1);
+
+    expect((await page.context().cookies()).filter((cookie) => cookie.name === "lh_device")).toHaveLength(1);
     await page.reload();
     await expect(page.locator("#requests .request-card").filter({ hasText: ANSWERS[0] })).toHaveCount(1);
 
@@ -332,7 +354,6 @@ test.describe("/live 음성 도우미 화면", () => {
     await expect(card).toHaveCount(1);
     await expect(card.getByText("대기", { exact: true })).toBeVisible();
   });
-
   test("사례 3 동의 관문", async ({ page }) => {
     const live = await openLive(page);
     await reachConfirm(page);
@@ -413,13 +434,16 @@ test.describe("/live 음성 도우미 화면", () => {
 
   test("메인 단추만 남긴 화면(?ui=minimal, 운영 기본): 처음 상태에는 메인 단추 하나만 있고, 말로 접수까지 간다", async ({ page }) => {
     const live = await openLive(page);
+    // 제목(h1)은 ?ui=full 화면에만 있다. 시험 서버는 LIVE_UI=full이라 기본 /live가 full이다.
+    await expect(surface(page)).toHaveAttribute("data-live-ui", "full");
+    await expect(surface(page).getByRole("heading", { level: 1, name: "음성 도우미" })).toHaveCount(1);
     await page.goto("/live?ui=minimal");
     await expect(surface(page)).toHaveAttribute("data-live-ui", "minimal");
-    // 단추는 메인 단추 하나, 링크·체크 상자·입력 칸·대화 기록은 없다. 제목은 낭독기용으로만 있다.
+    // 단추는 메인 단추 하나, 링크·체크 상자·입력 칸·대화 기록은 없다. 숨은 제목도 없다(VoiceOver가 첫 안내와 겹쳐 읽지 않게. 2026-11-30 이용자 요청).
     await expect(surface(page).getByRole("button")).toHaveCount(1);
     await expect(page.getByRole("button", { name: BUTTONS.start, exact: true })).toBeVisible();
     await expect(surface(page).locator("a, input, textarea, [role=log]")).toHaveCount(0);
-    await expect(surface(page).getByRole("heading", { level: 1, name: "음성 도우미" })).toHaveCount(1);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveCount(0);
 
     // 대화 중에도 단추는 하나뿐이다.
     await startAndListen(page);
@@ -430,12 +454,17 @@ test.describe("/live 음성 도우미 화면", () => {
     await expectState(page, "confirming");
     await expect(surface(page).getByRole("button")).toHaveCount(1);
 
-    // 요약 카드와 [이대로 보내기] 없이 말로 동의해 접수한다. 접수 뒤에는 목록 링크만 더 보인다.
+    // 요약 카드와 [이대로 보내기] 없이 말로 동의해 접수한다. 접수 안내를 읽는 동안에는 목록 링크만 더 보이고, 다 읽으면 요청 목록으로 옮겨 간다.
+    await holdTts(page);
     await sayLive(page, "네");
     await expectState(page, "done");
     expect(live.register).toHaveLength(1);
     await heard(page, DONE_RE);
     await expect(page.getByRole("link", { name: BUTTONS.list, exact: true })).toBeVisible();
+    expect(new URL(page.url()).pathname).toBe("/live");
+    await releaseTts(page);
+    await expect(page).toHaveURL(/\/\?request=req-live-test$/, POLL);
+    await expect(page.locator("#list")).toBeVisible();
   });
 
   test("사례 4 AI를 거친 접수", async ({ page }) => {
@@ -1012,8 +1041,10 @@ test.describe("/live 음성 도우미 화면", () => {
   test("Realtime 음성으로 첫 안내, 요약과 접수 번호를 한 통화에서 읽는다", async ({ page }) => {
     const live = await openLive(page, { realtime: true, remoteVoice: true });
     await startConversation(page);
+    // 마이크 없이 먼저 연결한다(deferMic). 마이크 허용 창은 이용자가 '말하기'를 누를 때 뜬다.
     await expect.poll(() => live.call.count, POLL).toBe(1);
     expect(await spokenOf(page)).toEqual([]);
+    expect(await page.evaluate(() => window.__fakeLive.media.calls)).toBe(0);
     await page.evaluate(() => window.__fakeLive.rtc.open());
 
     type ScriptRequest = {
@@ -1022,7 +1053,7 @@ test.describe("/live 음성 도우미 화면", () => {
     };
     const scripts = async () => (await sentOf(page))
       .filter((event) => (event.response as ScriptRequest["response"] | undefined)?.conversation === "none") as unknown as ScriptRequest[];
-    async function finishScript(number: number, expected: RegExp) {
+    async function finishScript(number: number, expected: RegExp, o: { micTrack?: boolean; beforeStop?: () => Promise<void> } = {}) {
       await expect.poll(async () => (await scripts()).length, POLL).toBe(number);
       const request = (await scripts())[number - 1];
       const transcript = request.response.input[0].content[0].text;
@@ -1031,11 +1062,18 @@ test.describe("/live 음성 도우미 화면", () => {
       await emit(page, { type: "response.created", response });
       await emit(page, { type: "response.output_audio_transcript.done", response_id: response.id, transcript });
       await emit(page, { type: "response.done", response });
-      expect(await micEnabled(page)).toBe(false);
+      if (o.micTrack !== false) expect(await micEnabled(page)).toBe(false);
+      await o.beforeStop?.();
       await emit(page, { type: "output_audio_buffer.stopped", response_id: response.id });
     }
 
-    await finishScript(1, /어떤 상품을 찾고 계세요/);
+    // 첫 안내는 Realtime 목소리가 읽는다. 아직 마이크 트랙이 없으니 마이크 상태는 보지 않는다.
+    await finishScript(1, /어떤 상품을 찾고 계세요/, { micTrack: false });
+    await expect.poll(() => micEnabled(page), POLL).toBeUndefined();
+    expect(await page.evaluate(() => window.__fakeLive.media.calls)).toBe(0); // 안내가 끝나도 이용자가 '말하기'를 누르기 전에는 마이크를 청하지 않는다
+    await bigButton(page).click(); // '말하기': 이때 마이크를 받아 연결에 붙인다
+    await expect.poll(() => page.evaluate(() => window.__fakeLive.media.calls), POLL).toBe(1);
+    await expect.poll(() => page.evaluate(() => window.__fakeLive.rtc.micReplaced), POLL).toBe(1);
     await expect.poll(() => micEnabled(page), POLL).toBe(true);
     await userSpeaks(page, "product-voice", "검정색 소니 헤드폰의 노이즈 캔슬링 성능이 궁금해요");
     await expectState(page, "thinking");
@@ -1051,10 +1089,18 @@ test.describe("/live 음성 도우미 화면", () => {
     await expectState(page, "done");
     expect(live.register).toHaveLength(1);
     expect(live.hangup).toHaveLength(0);
-    await finishScript(3, DONE_RE);
+    // 접수 안내(Realtime 목소리)를 다 읽기 전에는 /live에 머물고, 다 읽은 뒤 요청 목록으로 옮겨 간다.
+    await finishScript(3, DONE_RE, {
+      beforeStop: async () => {
+        expect(new URL(page.url()).pathname).toBe("/live");
+        expect(await spokenOf(page)).toEqual([]); // 기기 목소리는 한 번도 쓰이지 않았다
+      },
+    });
     await expect.poll(() => live.hangup.length, POLL).toBe(1);
     expect(live.call.count).toBe(1);
-    expect(await spokenOf(page)).toEqual([]);
+    await expect(page).toHaveURL(/\/\?request=req-live-test$/, POLL);
+    await expect(page.locator("#list")).toBeVisible();
+    expect(await spokenAcross(page)).toEqual([]); // 이동한 뒤까지 포함해도 기기 목소리는 쓰이지 않았다
   });
 
   test("사례 15 가짜 Realtime", async ({ page }) => {
@@ -1124,6 +1170,8 @@ test.describe("/live 음성 도우미 화면", () => {
     await expect.poll(() => micEnabled(page), POLL).toBe(true);
 
     // 동의("네") → 접수(가짜 201) → done, 통화 끊기 1회(본문에 turns), registered는 기기 목소리로 읽는다.
+    // 읽기를 붙들어 두고 확인한 뒤 풀면, 다 읽은 뒤에 요청 목록으로 한 번 옮겨 간다.
+    await holdTts(page);
     await userSpeaks(page, "item_3", "네");
     await expectState(page, "done");
     expect(live.register).toHaveLength(1);
@@ -1133,6 +1181,10 @@ test.describe("/live 음성 도우미 화면", () => {
     expect(typeof live.hangup[0].turns).toBe("number");
     expect(await sentTypes(page)).not.toContain("session.update");
     expect(await announcedOf(page)).toEqual([]);
+    expect(new URL(page.url()).pathname).toBe("/live");
+    await releaseTts(page);
+    await expect(page).toHaveURL(/\/\?request=req-live-test$/, POLL);
+    await expect(page.locator("#list")).toBeVisible();
   });
 
   test("사례 16 Realtime을 못 쓸 때 (가) 서버가 fallback이라고 하면 마이크를 놓고 글자 대화로 이어 간다", async ({ page }) => {
@@ -1199,9 +1251,13 @@ test.describe("/live 음성 도우미 화면", () => {
     await heard(page, CONFIRM_RE);
     await expectState(page, "confirming");
     await expectNoAxe(page, "confirming");
+    await holdTts(page); // 접수 안내를 읽는 동안 done에 머무르게 붙든다(다 읽으면 요청 목록으로 옮겨 가기 때문)
     await sayLive(page, "네");
     await expectState(page, "done");
+    await heard(page, DONE_RE);
     await expectNoAxe(page, "done");
+    await releaseTts(page);
+    await expect(page).toHaveURL(/\/\?request=req-live-test$/, POLL);
   });
 
   test("사례 17 접근성 자동 검사: 글자 모드 listening", async ({ page }) => {
@@ -1213,7 +1269,6 @@ test.describe("/live 음성 도우미 화면", () => {
   });
   // ---- 접근성 검토 뒤 화면 수정(A1, A3, A5, A6, A7, A8, A18, A22, A24, A26, A37) ----
 
-  const listLink = (page: Page) => page.getByRole("link", { name: BUTTONS.list, exact: true });
   // 제목 뒤에 소개 글이 하나 있고 그다음이 큰 글자다. 큰 글자 안의 첫 칸이 화면에 보이는 글이다.
   const headlineOf = (page: Page) => surface(page).locator("h1 + p + p > span").first();
 
@@ -1226,23 +1281,23 @@ test.describe("/live 음성 도우미 화면", () => {
     await heard(page, DONE_RE);
   }
 
-  test("A1 접수 안내를 다 들은 뒤 초점이 링크에 있어도 Space는 새 요청이고 Enter는 링크다", async ({ page }) => {
-    await openLive(page);
+  // 접수되면 접수 안내를 다 읽은 뒤 요청 목록(/?request=<id>)으로 옮겨 간다(2026-11-30 이용자 요청). 접수 뒤 /live에 머물며 [새 요청]·[목록]을 누르는 흐름은 없다.
+  test("A1 접수 안내를 다 들으면 요청 목록으로 한 번만 옮겨 가고 새 요청이 저절로 시작되지 않는다", async ({ page }) => {
+    const navigations = trackNavigations(page);
+    await openLive(page, { fromHome: true });
     await reachConfirm(page);
     await sayLive(page, "네");
-    await expectState(page, "done");
-    await heard(page, DONE_RE);
-    await expect(listLink(page)).toBeFocused(); // 읽기가 끝나면 초점이 목록 링크로 간다(VoiceOver 설계)
-    await expect(bigButton(page)).toHaveAccessibleName(BUTTONS.newRequest);
-    await expect(bigButton(page)).not.toHaveAttribute("data-live-main-disabled");
-
-    await page.keyboard.press("Space");
-    await expect(surface(page)).toHaveAttribute("data-live-state", /^(guiding|listening)$/);
-    expect(new URL(page.url()).pathname).toBe("/live");
-    await heard(page, script("guideNewVoice"));
+    // 읽기가 곧바로 끝나 옮겨 가므로 heard()로 기다리지 않는다(새 페이지에서는 window.__spoken이 빈다). 읽은 기록은 spokenAcross로 본다.
+    await expect(page).toHaveURL(/\/\?request=req-live-test$/, POLL);
+    await expect(page.locator("#list")).toBeVisible();
+    await page.waitForTimeout(500); // 더 옮겨 가지 않는다
+    expect(listUrls(navigations)).toHaveLength(1);
+    expect((await spokenAcross(page)).filter((t) => DONE_RE.test(t))).toHaveLength(1);
+    expect(await spokenAcross(page)).not.toContain(script("guideNewVoice")); // 새 요청이 저절로 시작되지 않았다
   });
 
-  test("A1 접수 안내를 읽는 중 Space는 새 요청을 시작하지 않고 안내가 끝까지 읽힌다", async ({ page }) => {
+  test("A1 접수 안내를 읽는 중 Space와 큰 단추 누름은 새 요청을 시작하지 않고 옮겨 가지도 않으며, 다 읽은 뒤에 한 번 옮겨 간다", async ({ page }) => {
+    const navigations = trackNavigations(page);
     await openLive(page);
     await reachDoneReading(page);
     // 읽는 동안 큰 단추는 눌리지 않는 단추다.
@@ -1253,15 +1308,19 @@ test.describe("/live 음성 도우미 화면", () => {
     await bigButton(page).dispatchEvent("click"); // 마우스·VoiceOver의 누름도 같다
     await page.waitForTimeout(500);
     await expectState(page, "done");
+    expect(new URL(page.url()).pathname).toBe("/live"); // 읽는 도중에는 옮겨 가지 않는다
+    expect(listUrls(navigations)).toEqual([]);
     expect(await heardCount(page, script("guideNewVoice"))).toBe(0);
     expect(await heardCount(page, DONE_RE)).toBe(1);
 
     await releaseTts(page); // 끝까지 읽었다
-    await expect(listLink(page)).toBeFocused();
-    await expect(bigButton(page)).not.toHaveAttribute("data-live-main-disabled");
-    await page.keyboard.press("Space");
-    await expect(surface(page)).toHaveAttribute("data-live-state", /^(guiding|listening)$/);
-    await heard(page, script("guideNewVoice"));
+    await expect(page).toHaveURL(/\/\?request=req-live-test$/, POLL);
+    await expect(page.locator("#list")).toBeVisible();
+    await page.waitForTimeout(500);
+    expect(listUrls(navigations)).toHaveLength(1);
+    const all = await spokenAcross(page);
+    expect(all.filter((t) => DONE_RE.test(t))).toHaveLength(1); // 접수 안내를 다시 읽지 않았다
+    expect(all).not.toContain(script("guideNewVoice")); // 안내 중 누름이 나중에 새 요청으로 이어지지 않았다
   });
 
   test("A24 thinking에서 Space는 방금 보낸 말을 지우지 않고 답이 온다", async ({ page }) => {
