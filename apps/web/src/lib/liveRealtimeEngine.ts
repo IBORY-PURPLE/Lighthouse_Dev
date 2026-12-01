@@ -4,14 +4,18 @@
 import type { EngineEvent, EngineStartContext, LiveEngine } from "@/lib/liveEngine";
 import {
   createRealtimeTracker, realtimeOp, realtimeStep, realtimeTranscriptTimeout,
-  type EngineOp, type RealtimeAction, type RealtimeResult, type RealtimeTracker,
+  type EngineOp, type PlanRequest, type RealtimeAction, type RealtimeResult, type RealtimeTracker,
 } from "@/lib/liveRealtimeEvents";
 import { REALTIME_OPEN_TIMEOUT_MS, REALTIME_TURN_MAX_MS } from "@/lib/liveTiming";
 import { createRealtimeSpeech } from "@/lib/liveRealtimeSpeech";
+import { publishLiveStream } from "@/lib/liveAudioLevel";
 
 const DISCONNECT_GRACE_MS = 5_000;   // disconnected가 이만큼 이어지면 끊긴 것으로 본다(6.3절 8번)
 const CALL_PATH = "/api/live/call";
 const HANGUP_PATH = "/api/live/hangup";
+const PLAN_PATH = "/api/live/plan";
+/** 조건표를 이만큼 못 받으면 기본 조건표로 이어 간다. 서버의 모델 시간 제한(6초)보다 길어야 한다. */
+export const PLAN_WAIT_MS = 7_000;
 
 /** 시험에서 바꿔 끼울 수 있는 바깥 의존. 기본은 브라우저 것이다. */
 export interface RealtimeEngineDeps {
@@ -35,6 +39,7 @@ export function createRealtimeEngine(deps: RealtimeEngineDeps = {}): LiveEngine 
   let dc: RTCDataChannel | null = null;
   let audioEl: HTMLAudioElement | null = null;
   let stream: MediaStream | undefined;
+  let micSender: RTCRtpSender | null = null;   // deferMic로 연결했을 때 나중에 마이크를 끼울 자리
   let callId = "";
   let started = false;
   let ready = false;
@@ -71,6 +76,8 @@ export function createRealtimeEngine(deps: RealtimeEngineDeps = {}): LiveEngine 
     closed = true;
     speech.dispose();
     clearTimers();
+    publishLiveStream("mic", null);   // 오브 크기 측정을 멈춘다
+    publishLiveStream("ai", null);
     if (abortSignal && abortListener) abortSignal.removeEventListener("abort", abortListener);
     abortListener = null;
     try { dc?.close(); } catch { /* 이미 닫힘 */ }
@@ -115,6 +122,35 @@ export function createRealtimeEngine(deps: RealtimeEngineDeps = {}): LiveEngine 
     }
   }
 
+  /** 조건표를 받아 planned로 돌려준다. 실패·시간 초과는 raw null이다(기본 조건표). */
+  async function fetchPlan(req: PlanRequest): Promise<void> {
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const timeout = new Promise<null>((resolve) => {
+      timer = setTimeout(() => { controller.abort(); resolve(null); }, PLAN_WAIT_MS);
+    });
+    const load = async (): Promise<unknown> => {
+      const res = await fetchFn(PLAN_PATH, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode: req.mode, product: req.product, heard: req.heard }),
+        signal: controller.signal,
+      });
+      if (!res.ok) return null;
+      const data = (await res.json()) as { plan?: unknown } | null;
+      return data?.plan ?? null;
+    };
+    let raw: unknown = null;
+    try {
+      raw = await Promise.race([load(), timeout]);
+    } catch {
+      raw = null;
+    } finally {
+      if (timer !== null) clearTimeout(timer);
+    }
+    applyOp({ op: "planned", callId: req.callId, raw });
+  }
+
   function applyResult(res: RealtimeResult): void {
     tracker = res.tracker;
     for (const a of res.actions) applyAction(a);
@@ -145,6 +181,8 @@ export function createRealtimeEngine(deps: RealtimeEngineDeps = {}): LiveEngine 
           applyOp({ op: "submit" });   // 말이 시작된 뒤 60초 동안 committed가 없으면 차례를 끝낸다
         }, REALTIME_TURN_MAX_MS);
       }
+    } else if ("plan" in a) {
+      void fetchPlan(a.plan);
     } else if ("log" in a) {
       console.info(`live realtime ${a.log}`);
     }
@@ -206,18 +244,23 @@ export function createRealtimeEngine(deps: RealtimeEngineDeps = {}): LiveEngine 
     }
     ctx.signal.addEventListener("abort", abortListener);
 
-    if (!ctx.stream) {
+    if (!ctx.stream && !ctx.deferMic) {
       lost("connect");
       return;
     }
     stream = ctx.stream;
+    publishLiveStream("mic", ctx.stream ?? null);   // 오브가 이용자 목소리 크기에 맞춰 움직인다
 
     try {
-      const tracks = ctx.stream.getAudioTracks();
       pc = deps.createPeer ? deps.createPeer() : new RTCPeerConnection();
-      for (const track of tracks) {
-        track.enabled = false;         // 단추를 눌러 차례를 열 때 켠다
-        pc.addTrack(track, ctx.stream);
+      if (ctx.stream) {
+        for (const track of ctx.stream.getAudioTracks()) {
+          track.enabled = false;         // 단추를 눌러 차례를 열 때 켠다
+          pc.addTrack(track, ctx.stream);
+        }
+      } else {
+        // 마이크 없이 연결한다. 보내기·받기 오디오 자리를 미리 만들어 두면 나중에 replaceTrack만으로(재협상 없이) 마이크를 끼울 수 있다.
+        micSender = pc.addTransceiver("audio", { direction: "sendrecv" }).sender;
       }
       const audio = deps.createAudio ? deps.createAudio() : document.createElement("audio");
       audio.autoplay = true;
@@ -226,6 +269,7 @@ export function createRealtimeEngine(deps: RealtimeEngineDeps = {}): LiveEngine 
         const remote = e.streams[0];
         if (!remote || !audioEl) return;
         audioEl.srcObject = remote;
+        publishLiveStream("ai", remote);   // 오브가 AI 목소리 크기에 맞춰 움직인다
         void audioEl.play?.()?.catch?.(() => undefined);
       };
       pc.onconnectionstatechange = () => {
@@ -309,6 +353,22 @@ export function createRealtimeEngine(deps: RealtimeEngineDeps = {}): LiveEngine 
       return true;
     },
     cancelScript: () => speech.cancel(),
+    async attachMic(next) {
+      if (closed || !micSender) return false;
+      const track = next.getAudioTracks()[0];
+      if (!track) return false;
+      track.enabled = false;           // 단추를 눌러 차례를 열 때 켠다
+      try {
+        await micSender.replaceTrack(track);
+      } catch {
+        return false;
+      }
+      if (closed) return false;
+      stream = next;
+      publishLiveStream("mic", next);   // 나중에 붙인 마이크도 오브 크기에 쓴다
+      micSender = null;
+      return true;
+    },
     toolResult: (id, output, respond) => applyOp({ op: "toolResult", callId: id, output, respond }),
     setRate: (rate) => applyOp({ op: "setRate", rate }),
     close,

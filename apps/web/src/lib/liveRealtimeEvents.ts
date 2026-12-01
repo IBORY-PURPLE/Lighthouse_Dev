@@ -1,5 +1,10 @@
 // /live Realtime 프로토콜 판단: 엔진 동작 -> 클라이언트 이벤트(realtimeOp), 서버 이벤트 -> 엔진 이벤트(realtimeStep). 설계서 6.3절.
 // 순수 함수만 둔다(연결, 타이머, DOM 없음). 입력 tracker를 바꾸지 않고 새 tracker와 할 일 목록을 돌려준다. 로그는 꼬리표만 남기고 글은 넣지 않는다.
+// 필수 조건 도구(plan_conditions, record_answers)는 여기서 끝낸다. 상태 기계에는 알리지 않아, 상태 기계는 다음 말을 계속 기다린다(thinking).
+import {
+  addFollowup, applyAnswers, boardBudget, boardOutput, conditionAnswers, createBoard, heardFromBoard, needsFollowup,
+  type ConditionBoard, type PlanSeed,
+} from "@/lib/liveConditions";
 import type { EngineEvent, LiveSlots, LiveTurn } from "@/lib/liveEngine";
 import { TRANSCRIPT_WAIT_MS, USER_TURN_MAX } from "@/lib/liveTiming";
 import { cutText, decodeAiTurn, readSlots } from "@/lib/liveText";
@@ -17,19 +22,39 @@ export interface RealtimeTracker {
   responseActive: boolean;               // response.created부터 response.done까지
   audioPlaying: boolean;                 // output_audio_buffer.started부터 stopped·cleared까지
   audioStarted: boolean;                 // 이 응답에서 소리가 났다
-  replyText: string;                     // 모이는 AI 자막
+  bufferBusy: boolean;                   // 서버 재생 버퍼가 도는 중(started부터 stopped·cleared까지, 응답과 무관)
+  endOnDrain: boolean;                   // 소리 없는 응답처럼 끝났지만 앞 응답 소리가 아직 나와, REPLY_END를 재생 끝까지 미뤘다
+  replyText: string;                    // 모이는 AI 자막
   turnsSent: number;                     // 보낸 response.create 수
   maxTurns: number;                      // 서버가 준 상한
   nextEventId: number;
   ignoreEventIds: string[];              // 오류가 와도 무시할 클라이언트 이벤트 id(commit, cancel, clear)
   logOnlyEventIds: string[];             // 오류가 오면 로그만 남길 id(기록 복원, 빠르기 알림)
   badArgsRetried: boolean;
+  board: ConditionBoard | null;          // 필수 조건표
+  pendingPlan: PendingPlan | null;       // 조건표를 기다리는 도구 호출
+  planCount: number;                     // plan_conditions로 조건표를 새로 만든 수
+  confirmedOnce: boolean;                // confirm_request가 한 번이라도 왔다
+  boardDirty: boolean;                   // 마지막 확인 뒤에 조건표가 바뀌었다. 이때는 바로 등록하지 않는다
 }
+
+interface PendingPlan {
+  callId: string;
+  seed: PlanSeed | null;                 // null이면 덧붙일 질문(followup)을 알아보는 중
+  respond: boolean;                      // 그사이 이용자가 끊었으면 false: 결과만 넣고 말은 시키지 않는다
+}
+
+/** 엔진이 /api/live/plan에 보낼 내용. */
+export interface PlanRequest { callId: string; mode: "initial" | "followup"; product: string; heard: string }
+
+/** 한 통화에서 조건표를 새로 만드는 수(제품을 바꾸는 경우를 포함). 넘으면 있는 표를 그대로 쓴다. */
+export const PLAN_MAX_PER_CALL = 3;
 
 export type EngineOp =
   | { op: "listen"; keep: boolean; sticky?: boolean } | { op: "hold" } | { op: "submit" } | { op: "cancelListen"; discard: boolean }
   | { op: "respond"; text: string; source: "voice" | "text" } | { op: "cancelResponse" }
   | { op: "toolResult"; callId: string; output: object; respond: boolean }
+  | { op: "planned"; callId: string; raw: unknown }     // 조건표 응답. 못 받았으면 raw는 null
   | { op: "setRate"; rate: Rate }
   | { op: "restore"; history: LiveTurn[] };
 
@@ -39,6 +64,7 @@ export type RealtimeAction =
   | { mic: boolean }                                    // track.enabled
   | { waitTranscript: { itemId: string; ms: number } }  // 엔진이 타이머를 건다
   | { turnCap: boolean }                                // REALTIME_TURN_MAX_MS 타이머 켜기·끄기
+  | { plan: PlanRequest }                               // 엔진이 조건표를 받아 planned로 돌려준다
   | { log: string };                                    // 꼬리표만 남긴다(글 없음)
 
 export interface RealtimeResult { tracker: RealtimeTracker; actions: RealtimeAction[] }
@@ -52,8 +78,9 @@ const SPEAK_WORD: Record<Rate, string> = { slow: "천천히", normal: "보통 �
 export function createRealtimeTracker(maxTurns: number): RealtimeTracker {
   return {
     awaitingItemId: null, heard: false, committedInTurn: false, held: false, heldText: "", sticky: false,
-    responseActive: false, audioPlaying: false, audioStarted: false, replyText: "",
+    responseActive: false, audioPlaying: false, audioStarted: false, bufferBusy: false, endOnDrain: false, replyText: "",
     turnsSent: 0, maxTurns, nextEventId: 1, ignoreEventIds: [], logOnlyEventIds: [], badArgsRetried: false,
+    board: null, pendingPlan: null, planCount: 0, confirmedOnce: false, boardDirty: false,
   };
 }
 
@@ -104,7 +131,22 @@ function joinText(a: string, b: string): string {
 export function realtimeOp(t: RealtimeTracker, op: EngineOp): RealtimeResult {
   const n = fork(t);
   const actions: RealtimeAction[] = [];
+  // 조건표를 기다리는 동안 이용자가 끊고 새 차례를 열었으면, 늦게 온 조건표로 말을 시작하지 않는다.
+  if (n.pendingPlan && (op.op === "listen" || op.op === "respond" || op.op === "cancelResponse")) {
+    n.pendingPlan = { ...n.pendingPlan, respond: false };
+  }
   switch (op.op) {
+    case "planned": {
+      const pending = n.pendingPlan;
+      if (!pending || pending.callId !== op.callId) break;
+      n.pendingPlan = null;
+      if (pending.seed) n.board = createBoard(op.raw, pending.seed);
+      else if (n.board) n.board = addFollowup(n.board, op.raw);
+      if (!n.board) break;
+      n.boardDirty = true;
+      pushToolResult(n, actions, pending.callId, boardOutput(n.board, n.confirmedOnce), pending.respond);
+      break;
+    }
     case "listen": {
       if (!op.keep) {
         pushSend(n, actions, { type: "input_audio_buffer.clear" }, "ignore");
@@ -179,7 +221,7 @@ export function realtimeOp(t: RealtimeTracker, op: EngineOp): RealtimeResult {
     case "cancelResponse": {
       // 문서 순서 그대로: response.cancel을 먼저 보내고 소리를 자른다.
       if (n.responseActive) pushSend(n, actions, { type: "response.cancel" }, "ignore");
-      if (n.audioPlaying) pushSend(n, actions, { type: "output_audio_buffer.clear" }, "ignore");
+      if (n.audioPlaying || n.bufferBusy) pushSend(n, actions, { type: "output_audio_buffer.clear" }, "ignore");
       break;
     }
     case "toolResult": {
@@ -255,6 +297,63 @@ export function parseToolCalls(response: unknown): { name: string; callId: strin
   return calls;
 }
 
+const isFlowCall = (name: string) => name === "plan_conditions" || name === "record_answers";
+
+function textArg(args: Record<string, unknown> | null, key: string): string {
+  const v = args?.[key];
+  return typeof v === "string" ? v.trim() : "";
+}
+
+/**
+ * 필수 조건 도구 하나를 처리한다. respond가 참이면 결과 뒤에 다음 말을 시킨다.
+ * 다음 말이 따로 올 예정(또는 조건표를 기다리는 중)이면 참을 돌려준다.
+ */
+function handleFlowCall(
+  n: RealtimeTracker,
+  actions: RealtimeAction[],
+  call: { name: string; callId: string; args: unknown },
+  respond: boolean,
+): boolean {
+  const args = asRecord(call.args);
+  const reply = (output: object) => {
+    pushToolResult(n, actions, call.callId, output, respond);
+    return respond;
+  };
+
+  if (call.name === "plan_conditions") {
+    const product = textArg(args, "product");
+    if (!product) {
+      if (n.badArgsRetried) {
+        actions.push({ emit: { type: "FAILED", kind: "failed" } });
+        return true;
+      }
+      n.badArgsRetried = true;
+      return reply({ ok: false, error: "bad_arguments" });
+    }
+    n.badArgsRetried = false;
+    if (!respond) return reply({ ok: false, error: "ignored" });
+    if (n.planCount >= PLAN_MAX_PER_CALL && n.board) return reply(boardOutput(n.board, n.confirmedOnce));
+    n.planCount += 1;
+    const seed: PlanSeed = { product, heard: textArg(args, "heard"), budget: textArg(args, "budget"), brand: textArg(args, "brand") };
+    n.pendingPlan = { callId: call.callId, seed, respond: true };
+    const known = [seed.heard, seed.brand && `브랜드: ${seed.brand}`, seed.budget && `예산: ${seed.budget}`].filter(Boolean).join(", ");
+    actions.push({ plan: { callId: call.callId, mode: "initial", product, heard: known } });
+    return true;
+  }
+
+  if (!n.board) return reply({ ok: false, error: "no_plan" });
+  const before = JSON.stringify(n.board.items);
+  n.board = applyAnswers(n.board, args);
+  // 실제로 바뀐 것이 있을 때만 다시 확인시킨다.
+  if (JSON.stringify(n.board.items) !== before) n.boardDirty = true;
+  if (respond && needsFollowup(n.board)) {
+    n.pendingPlan = { callId: call.callId, seed: null, respond: true };
+    actions.push({ plan: { callId: call.callId, mode: "followup", product: n.board.product, heard: heardFromBoard(n.board) } });
+    return true;
+  }
+  return reply(boardOutput(n.board, n.confirmedOnce));
+}
+
 function handleResponseDone(n: RealtimeTracker, actions: RealtimeAction[], event: Record<string, unknown>): void {
   const response = asRecord(event.response);
   const status = response && typeof response.status === "string" ? response.status : "completed";
@@ -283,11 +382,28 @@ function handleResponseDone(n: RealtimeTracker, actions: RealtimeAction[], event
   // completed: output[] 전체를 본다.
   let endsTurn = false;       // register_request, end_conversation: 다음 상태는 상태 기계가 INTENT로 정한다
   let interrupted = false;    // 다시 시키거나 실패로 끝나 REPLY_END를 내지 않는 경우
-  for (const call of parseToolCalls(response)) {
-    if (call.name === "confirm_request") {
-      const slots: LiveSlots = readSlots(call.args);
-      if (slots.product) {
+  const calls = parseToolCalls(response);
+  // 한 응답에 조건표 도구와 확인·등록이 같이 오면 조건표는 적기만 하고, 다음 흐름은 뒤의 도구가 정한다.
+  const hasAppCall = calls.some((c) => c.name === "confirm_request" || c.name === "register_request" || c.name === "end_conversation");
+  const lastFlow = calls.filter((c) => isFlowCall(c.name)).at(-1)?.callId;
+  for (const call of calls) {
+    if (isFlowCall(call.name)) {
+      if (handleFlowCall(n, actions, call, !hasAppCall && call.callId === lastFlow)) {
+        interrupted = true;   // 다음 말은 도구 결과 뒤의 응답이 한다
+        // 말하지 말라고 했는데 말과 함께 불렀으면, 그 소리가 끝났다고 차례를 열지 않는다.
+        n.audioPlaying = false;
+      }
+    } else if (call.name === "confirm_request") {
+      const read: LiveSlots = readSlots(call.args);
+      if (read.product) {
         n.badArgsRetried = false;
+        // 조건표의 답은 모델이 옮겨 적은 글을 믿지 않고 앱이 붙인다.
+        const conditions = n.board ? conditionAnswers(n.board) : [];
+        const slots: LiveSlots = n.board
+          ? { ...read, budget: read.budget || boardBudget(n.board), ...(conditions.length > 0 ? { conditions } : {}) }
+          : read;
+        n.confirmedOnce = true;
+        n.boardDirty = false;
         actions.push({ emit: { type: "INTENT", kind: "confirm", slots, callId: call.callId } });
       } else if (!n.badArgsRetried) {
         n.badArgsRetried = true;
@@ -297,6 +413,10 @@ function handleResponseDone(n: RealtimeTracker, actions: RealtimeAction[], event
         actions.push({ emit: { type: "FAILED", kind: "failed" } });
         interrupted = true;
       }
+    } else if (call.name === "register_request" && n.confirmedOnce && n.boardDirty) {
+      // 확인해 읽어 준 뒤에 조건이 바뀌었다. 읽어 주지 않은 내용을 보내지 않게 다시 확인시킨다.
+      pushToolResult(n, actions, call.callId, { ok: false, error: "need_confirm" }, true);
+      interrupted = true;
     } else if (call.name === "register_request") {
       endsTurn = true;
       actions.push({ emit: { type: "INTENT", kind: "register", callId: call.callId } });
@@ -305,7 +425,12 @@ function handleResponseDone(n: RealtimeTracker, actions: RealtimeAction[], event
       actions.push({ emit: { type: "INTENT", kind: "end", callId: call.callId } });
     }
   }
-  if (!n.audioStarted && !endsTurn && !interrupted) actions.push({ emit: { type: "REPLY_END" } });
+  if (!n.audioStarted && !endsTurn && !interrupted) {
+    // 맞장구(조건 도구와 같이 온 말) 소리에 이어 붙어 재생되면 서버는 started를 다시 보내지 않는다.
+    // 그때 여기서 REPLY_END를 내면 소리가 나오는 중에 신호음과 마이크가 열린다(2026-12-01 실기기). 재생이 끝날 때 낸다.
+    if (n.bufferBusy) n.endOnDrain = true;
+    else actions.push({ emit: { type: "REPLY_END" } });
+  }
 }
 
 /** 서버 이벤트 하나를 엔진 이벤트와 클라이언트 동작으로 바꾼다(6.3.2절 표). 모르는 이벤트는 아무것도 하지 않는다. */
@@ -385,6 +510,7 @@ export function realtimeStep(t: RealtimeTracker, event: unknown): RealtimeResult
     case "output_audio_buffer.started": {
       n.audioPlaying = true;
       n.audioStarted = true;
+      n.bufferBusy = true;
       actions.push({ emit: { type: "REPLY_START" } });
       break;
     }
@@ -405,8 +531,10 @@ export function realtimeStep(t: RealtimeTracker, event: unknown): RealtimeResult
     case "output_audio_buffer.stopped":
     case "output_audio_buffer.cleared": {
       // stopped와 cleared가 모두 오면 REPLY_END가 두 번 나가지 않게 한다.
-      if (n.audioPlaying) actions.push({ emit: { type: "REPLY_END" } });
+      if (n.audioPlaying || n.endOnDrain) actions.push({ emit: { type: "REPLY_END" } });
       n.audioPlaying = false;
+      n.bufferBusy = false;
+      n.endOnDrain = false;
       break;
     }
     case "response.done": {

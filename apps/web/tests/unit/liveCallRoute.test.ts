@@ -5,7 +5,7 @@ import { LIVE_REALTIME_INSTRUCTIONS, LIVE_TOOLS } from "@/lib/liveInstructions";
 
 // POST /api/live/call, POST /api/live/hangup, liveRealtimeSession(세션 설정, 통화 장부, 하루 자리, 예약 끊기). 설계서 7.4~7.6절, 13절, 16.1절.
 // OpenAI로 가는 fetch는 모두 가짜다. 라우트의 제한기와 카운터는 모듈 메모리라 시험마다 모듈을 새로 불러온다.
-// 예약 끊기가 280초 잠들기를 시작하므로 setTimeout을 가짜로 바꾼다(시험이 실제로 잠들지 않는다).
+// 예약 끊기가 610초 잠들기를 시작하므로 setTimeout을 가짜로 바꾼다(시험이 실제로 잠들지 않는다).
 
 const ORIGIN = "http://localhost:3000";
 const OFFER = "v=0\r\no=- 1 1 IN IP4 0.0.0.0\r\ns=-\r\n";
@@ -327,9 +327,9 @@ describe("POST /api/live/call 성공과 세션 설정", () => {
       engine: "realtime",
       sdp: ANSWER,
       callId: "rtc_call_1",
-      maxSessionSec: 270,
+      maxSessionSec: 600,
       warnBeforeSec: 60,
-      maxTurns: 30,
+      maxTurns: 200,
     });
     expect(createCalls()).toHaveLength(1);
     const [url, init] = createCalls()[0];
@@ -342,10 +342,10 @@ describe("POST /api/live/call 성공과 세션 설정", () => {
     expect(form.get("sdp")).toBe(OFFER);
     expect(typeof form.get("session")).toBe("string");
     // 장부에 있으므로 turns 5만 쓴 것으로 돌려줄 수 있다(25회).
-    expect(session.settleCall("rtc_call_1", 5)).toBe(25);
+    expect(session.settleCall("rtc_call_1", 5)).toBe(195);
   });
 
-  it("session: 모델, output_modalities, reasoning, 도구 3개, turn_detection, max_output_tokens", async () => {
+  it("session: 모델, output_modalities, reasoning, 도구 5개, turn_detection, max_output_tokens", async () => {
     await makeCall();
     const sent = sentSession() as unknown as LooseSession;
     expect(sent.type).toBe("realtime");
@@ -353,9 +353,9 @@ describe("POST /api/live/call 성공과 세션 설정", () => {
     expect(sent.instructions).toBe(LIVE_REALTIME_INSTRUCTIONS);
     expect(sent.output_modalities).toEqual(["audio"]);
     expect(sent.reasoning).toEqual({ effort: "low" });
-    expect(sent.tools).toHaveLength(3);
+    expect(sent.tools).toHaveLength(5);
     expect(sent.tools).toEqual(JSON.parse(JSON.stringify(LIVE_TOOLS)));
-    expect(sent.tools.map((t: { name: string }) => t.name)).toEqual(["confirm_request", "register_request", "end_conversation"]);
+    expect(sent.tools.map((t: { name: string }) => t.name)).toEqual(["plan_conditions", "record_answers", "confirm_request", "register_request", "end_conversation"]);
     expect(sent.tool_choice).toBe("auto");
     expect(sent.max_output_tokens).toBe(700);
     expect(sent.truncation).toBe("auto");
@@ -411,6 +411,15 @@ describe("POST /api/live/call 성공과 세션 설정", () => {
     expect(sentSession(1).reasoning).toEqual({ effort: "low" });
   });
 
+  it("'다음' 방식(LIVE_ADVANCE=manual)이면 받아 적기에 '다음' 힌트를 준다", () => {
+    vi.stubEnv("LIVE_ADVANCE", "manual");
+    const built = session.buildRealtimeSession() as unknown as LooseSession;
+    expect(built.audio.input.transcription).toEqual({ model: "gpt-transcribe", language: "ko", prompt: session.TRANSCRIBE_PROMPT_MANUAL });
+    expect(session.TRANSCRIBE_PROMPT_MANUAL).toContain("'다음'");
+    vi.stubEnv("LIVE_ADVANCE", "auto");
+    expect((session.buildRealtimeSession() as unknown as LooseSession).audio.input.transcription).toEqual({ model: "gpt-transcribe", language: "ko" });
+  });
+
   it("LIVE_TRANSCRIBE_LANG=''이면 language를 뺀다. LIVE_REALTIME_MODEL로 모델을 바꾼다", async () => {
     vi.stubEnv("LIVE_TRANSCRIBE_LANG", "");
     vi.stubEnv("LIVE_REALTIME_MODEL", "gpt-realtime-test");
@@ -437,18 +446,18 @@ describe("POST /api/live/call 성공과 세션 설정", () => {
     }
   });
 
-  it("maxTurns: 예산 제한이 없으면 30, 예산이 있으면 min(30, 남은 수 - 1)이고 1 + maxTurns를 미리 쓴다", async () => {
-    expect((await makeCall()).body.maxTurns).toBe(30);
+  it("maxTurns: 예산 제한이 없으면 200, 예산이 있으면 min(200, 남은 수 - 1)이고 1 + maxTurns를 미리 쓴다", async () => {
+    expect((await makeCall()).body.maxTurns).toBe(200);
     expect(config.realCallsLeft()).toBeNull();
-    // 제한이 없을 때도 쓴 수는 센다(31). 상한을 새로 걸면 그 위에서 계산한다.
-    vi.stubEnv("LIVE_REAL_CALL_BUDGET", "51");
+    // 제한이 없을 때도 쓴 수는 센다(201). 상한을 새로 걸면 그 위에서 계산한다.
+    vi.stubEnv("LIVE_REAL_CALL_BUDGET", "221");
     expect(config.realCallsLeft()).toBe(20);
     expect((await makeCall()).body.maxTurns).toBe(19);
     expect(config.realCallsLeft()).toBe(0);
     expect((await makeCall()).body).toEqual({ engine: "fallback", reason: "budget" });
-    vi.stubEnv("LIVE_REAL_CALL_BUDGET", "200");
-    expect((await makeCall()).body.maxTurns).toBe(30);
-    expect(config.realCallsLeft()).toBe(200 - 51 - 31);
+    vi.stubEnv("LIVE_REAL_CALL_BUDGET", "500");
+    expect((await makeCall()).body.maxTurns).toBe(200);
+    expect(config.realCallsLeft()).toBe(500 - 221 - 201);
   });
 
   it("동시 요청 11건(서로 다른 IP) → OpenAI 통화 만들기는 10회 이하", async () => {
@@ -464,10 +473,10 @@ describe("POST /api/live/call 성공과 세션 설정", () => {
     expect(bodies.filter((b) => b.reason === "daily_cap")).toHaveLength(1);
   });
 
-  it("예약 끊기: 응답 뒤 (270 + 10)초에 그 통화의 hangup 주소로 1회, 장부에서 지운다", async () => {
+  it("예약 끊기: 응답 뒤 (600 + 10)초에 그 통화의 hangup 주소로 1회, 장부에서 지운다", async () => {
     const { body } = await makeCall();
     expect(hangupCalls()).toHaveLength(0);
-    await vi.advanceTimersByTimeAsync(279_999);
+    await vi.advanceTimersByTimeAsync(609_999);
     expect(hangupCalls()).toHaveLength(0);
     await vi.advanceTimersByTimeAsync(1);
     expect(hangupCalls()).toHaveLength(1);
@@ -477,14 +486,14 @@ describe("POST /api/live/call 성공과 세션 설정", () => {
   });
 
   it("같은 인스턴스의 오래된 통화는 다음 /call 요청이 끊는다(sweepCalls)", async () => {
-    session.rememberCall("rtc_old_one", 5, Date.now() - 300_000);
+    session.rememberCall("rtc_old_one", 5, Date.now() - 700_000);
     await makeCall();
     await flush();
     expect(hangupCalls().map(([url]) => String(url))).toContain(`${CALLS_URL}/rtc_old_one/hangup`);
   });
 
   it("로그: 상태·시간·꼬리표만. SDP, callId, 이용자 말이 없다", async () => {
-    vi.stubEnv("LIVE_REAL_CALL_BUDGET", "200");
+    vi.stubEnv("LIVE_REAL_CALL_BUDGET", "1000");
     const spy = vi.spyOn(console, "info").mockImplementation(() => undefined);
     await makeCall(); // 성공
     await makeCall({ type: "text/plain" }); // 415
@@ -495,10 +504,10 @@ describe("POST /api/live/call 성공과 세션 설정", () => {
     await makeCall(); // upstream
     const lines = spy.mock.calls.map((args) => args.join(" "));
     expect(lines).toHaveLength(4);
-    expect(lines[0]).toMatch(/^POST \/api\/live\/call 200 \d+ms engine=realtime cap=1\/10 budget=31\/200$/);
+    expect(lines[0]).toMatch(/^POST \/api\/live\/call 200 \d+ms engine=realtime cap=1\/10 budget=201\/1000$/);
     expect(lines[1]).toMatch(/^POST \/api\/live\/call 415 \d+ms$/);
     expect(lines[2]).toMatch(/^POST \/api\/live\/call 200 \d+ms engine=fallback reason=daily_cap$/);
-    expect(lines[3]).toMatch(/^POST \/api\/live\/call 200 \d+ms engine=fallback reason=upstream status=500 budget=31\/200$/);
+    expect(lines[3]).toMatch(/^POST \/api\/live\/call 200 \d+ms engine=fallback reason=upstream status=500 budget=201\/1000$/);
     const all = lines.join("\n");
     expect(all).not.toContain("v=0");
     expect(all).not.toContain("ANSWER-SDP");
@@ -580,14 +589,14 @@ describe("POST /api/live/hangup(7.6절)", () => {
   });
 
   it("turns만큼만 남기고 예산을 돌려준다. turns가 없거나 틀리면 돌려주지 않는다", async () => {
-    vi.stubEnv("LIVE_REAL_CALL_BUDGET", "200");
+    vi.stubEnv("LIVE_REAL_CALL_BUDGET", "1000");
     const first = await makeCall();
-    expect(config.realCallsLeft()).toBe(200 - 31);
+    expect(config.realCallsLeft()).toBe(1000 - 201);
     await hangup.POST(hangupRequest({ callId: first.body.callId, turns: 5 }));
-    expect(config.realCallsLeft()).toBe(200 - 31 + 25);
+    expect(config.realCallsLeft()).toBe(1000 - 201 + 195);
     // 한 번 정산한 통화는 다시 돌려주지 않는다.
     await hangup.POST(hangupRequest({ callId: first.body.callId, turns: 0 }));
-    expect(config.realCallsLeft()).toBe(200 - 31 + 25);
+    expect(config.realCallsLeft()).toBe(1000 - 201 + 195);
 
     const noTurns = await makeCall();
     const afterSecond = config.realCallsLeft();
@@ -665,16 +674,18 @@ describe("liveRealtimeSession 부품", () => {
     expect(parseCallId(`/v1/realtime/calls/${"x".repeat(201)}`)).toBeNull();
   });
 
-  it("buildRealtimeSession: LIVE_ASK_NAME=on이면 지시문 끝에 성함 여쭙기가 붙고, 그 밖의 값이면 그대로다", () => {
+  it("buildRealtimeSession: LIVE_ASK_NAME=on이면 지시문 끝에 성함 받기가 붙고, 그 밖의 값이면 그대로다", () => {
     vi.stubEnv("LIVE_ASK_NAME", "on");
     const asked = String((session.buildRealtimeSession() as unknown as LooseSession).instructions);
     expect(asked.startsWith(LIVE_REALTIME_INSTRUCTIONS)).toBe(true);
-    expect(asked).toContain("[성함 여쭙기]");
+    // 앱의 첫 안내가 이미 성함을 여쭈므로 Realtime에는 받기만 붙는다(2026-11-30).
+    expect(asked).toContain("[성함]");
+    expect(asked).not.toContain("[성함 여쭙기]");
     vi.stubEnv("LIVE_ASK_NAME", "yes");
     expect((session.buildRealtimeSession() as unknown as LooseSession).instructions).toBe(LIVE_REALTIME_INSTRUCTIONS);
   });
 
-  it("buildRealtimeSession: 기본값과 LIVE_REALTIME_INSTRUCTIONS, 도구 3개", () => {
+  it("buildRealtimeSession: 기본값과 LIVE_REALTIME_INSTRUCTIONS, 도구 5개", () => {
     const built = session.buildRealtimeSession() as unknown as LooseSession;
     expect(built.instructions).toBe(LIVE_REALTIME_INSTRUCTIONS);
     expect(built.tools).toEqual(LIVE_TOOLS);
@@ -727,11 +738,11 @@ describe("liveRealtimeSession 부품", () => {
   it("sweepCalls: 상한 + 15초가 지난 통화만 끊고 지운다", async () => {
     session.rememberCall("rtc_fresh", 5, 100_000);
     session.rememberCall("rtc_stale", 5, 0);
-    expect(await session.sweepCalls(285_000)).toBe(0); // 270 + 15 = 285초는 아직
+    expect(await session.sweepCalls(615_000)).toBe(0); // 600 + 15 = 615초는 아직
     expect(fetchMock).not.toHaveBeenCalled();
-    expect(await session.sweepCalls(285_001)).toBe(1);
+    expect(await session.sweepCalls(615_001)).toBe(1);
     expect(hangupCalls().map(([url]) => String(url))).toEqual([`${CALLS_URL}/rtc_stale/hangup`]);
-    expect(await session.sweepCalls(285_001)).toBe(0); // 지웠다
+    expect(await session.sweepCalls(615_001)).toBe(0); // 지웠다
     expect(session.settleCall("rtc_fresh", 0)).toBe(5);
   });
 
@@ -742,7 +753,7 @@ describe("liveRealtimeSession 부품", () => {
     expect(tasks).toHaveLength(1);
     expect(fetchMock).not.toHaveBeenCalled(); // 예약만 했고 잠들기도 시작하지 않았다
     const running = tasks[0]();
-    await vi.advanceTimersByTimeAsync(279_999);
+    await vi.advanceTimersByTimeAsync(609_999);
     expect(fetchMock).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1);
     await running;
@@ -750,7 +761,7 @@ describe("liveRealtimeSession 부품", () => {
     expect(session.settleCall("rtc_sched", 0)).toBe(0);
   });
 
-  it("scheduleHangup: LIVE_MAX_SESSION_SEC를 따른다(60~280으로 잘림)", async () => {
+  it("scheduleHangup: LIVE_MAX_SESSION_SEC를 따른다(60~600으로 잘림)", async () => {
     vi.stubEnv("LIVE_MAX_SESSION_SEC", "100");
     const tasks: Array<() => Promise<void>> = [];
     session.scheduleHangup("rtc_short", (task) => tasks.push(task));
@@ -765,7 +776,7 @@ describe("liveRealtimeSession 부품", () => {
   it("scheduleHangup: 예약기를 안 넘기고 요청 범위 밖에서 부르면(after가 던짐) 바로 작업을 돈다", async () => {
     session.scheduleHangup("rtc_default");
     await flush();
-    await vi.advanceTimersByTimeAsync(280_000);
+    await vi.advanceTimersByTimeAsync(610_000);
     expect(hangupCalls().map(([url]) => String(url))).toEqual([`${CALLS_URL}/rtc_default/hangup`]);
   });
 

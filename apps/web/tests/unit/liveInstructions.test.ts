@@ -2,10 +2,12 @@ import { describe, expect, it } from "vitest";
 import { COMMANDS } from "@/lib/liveCommands";
 import {
   LIVE_CHAT_INSTRUCTIONS,
+  LIVE_NAME_ASK_BLOCK,
   LIVE_NAME_BLOCK,
   liveChatInstructions,
   liveRealtimeInstructions,
   LIVE_COMMON_INSTRUCTIONS,
+  LIVE_REALTIME_BODY,
   LIVE_REALTIME_INSTRUCTIONS,
   LIVE_TOOLS,
 } from "@/lib/liveInstructions";
@@ -87,13 +89,25 @@ describe("글자판 꼬리", () => {
 });
 
 describe("실시간판 꼬리", () => {
-  it("공통 + 빈 줄 + 꼬리이고 도구 이름 3개가 있다", () => {
-    expect(LIVE_REALTIME_INSTRUCTIONS.startsWith(`${LIVE_COMMON_INSTRUCTIONS}\n\n`)).toBe(true);
-    const tail = LIVE_REALTIME_INSTRUCTIONS.slice(LIVE_COMMON_INSTRUCTIONS.length + 2);
-    for (const name of ["confirm_request", "register_request", "end_conversation"]) {
+  it("실시간판 본문 + 빈 줄 + 꼬리이고 도구 이름 5개가 있다", () => {
+    expect(LIVE_REALTIME_INSTRUCTIONS.startsWith(`${LIVE_REALTIME_BODY}\n\n`)).toBe(true);
+    const tail = LIVE_REALTIME_INSTRUCTIONS.slice(LIVE_REALTIME_BODY.length + 2);
+    for (const name of ["plan_conditions", "record_answers", "confirm_request", "register_request", "end_conversation"]) {
       expect(tail).toContain(name);
     }
     expect(tail).toContain("[도구]");
+  });
+
+  it("실시간판 본문은 글자판 공통과 [모을 것]만 다르다", () => {
+    const outside = (text: string) => [text.slice(0, text.indexOf("[모을 것]")), text.slice(text.indexOf("[항목에 적는 법]"))];
+    expect(outside(LIVE_REALTIME_BODY)).toEqual(outside(LIVE_COMMON_INSTRUCTIONS));
+    expect(LIVE_COMMON_INSTRUCTIONS).not.toContain("plan_conditions");
+    expect(LIVE_REALTIME_BODY).toContain("조건을 직접 지어내 묻지 않습니다");
+    expect(LIVE_REALTIME_BODY).toContain("화면 읽기 프로그램, 장애, 시력은 묻지 않습니다");
+    expect(LIVE_REALTIME_BODY).not.toContain("세 가지를 차례로 모읍니다");
+    // '다음' 방식에서는 답 끝에 "다음"이 붙는다. "다음"만 말했을 때에만 모른다고 적어야 한다.
+    expect(LIVE_REALTIME_BODY).toContain('"다음", "다음 단계", "넘어가"라고만 한 때도 같습니다');
+    expect(LIVE_REALTIME_BODY).toContain('답 뒤에 "다음"을 붙여 말하면 차례를 넘기겠다는 뜻입니다');
   });
 
   it("글자판 출력 형식은 들어 있지 않다", () => {
@@ -103,8 +117,8 @@ describe("실시간판 꼬리", () => {
 });
 
 describe("LIVE_TOOLS(7.5절)", () => {
-  it("도구 이름이 순서대로 세 개다", () => {
-    expect(tools.map((t) => t.name)).toEqual(["confirm_request", "register_request", "end_conversation"]);
+  it("도구 이름이 순서대로 다섯 개다", () => {
+    expect(tools.map((t) => t.name)).toEqual(["plan_conditions", "record_answers", "confirm_request", "register_request", "end_conversation"]);
     for (const t of tools) {
       expect(t.type).toBe("function");
       expect(t.description.length).toBeGreaterThan(0);
@@ -135,19 +149,32 @@ describe("성함 여쭙기(LIVE_ASK_NAME)", () => {
     expect(liveRealtimeInstructions(false)).toBe(LIVE_REALTIME_INSTRUCTIONS);
   });
 
-  it("켜면 원래 지시문 뒤에 성함 여쭙기만 붙는다", () => {
+  it("켜면 원래 지시문 뒤에 성함 블록만 붙는다(글자판은 여쭙기, 실시간판은 받기)", () => {
     expect(liveChatInstructions(true)).toBe(`${LIVE_CHAT_INSTRUCTIONS}
 
-${LIVE_NAME_BLOCK}`);
+${LIVE_NAME_ASK_BLOCK}`);
     expect(liveRealtimeInstructions(true)).toBe(`${LIVE_REALTIME_INSTRUCTIONS}
 
 ${LIVE_NAME_BLOCK}`);
   });
 
-  it("저장 사실을 알리고, 한 번만 묻고, 항목에 넣지 않고, 연락처는 계속 묻지 않는다", () => {
+  it("글자판: 저장 사실을 알리고, 한 번만 묻고, 항목에 넣지 않고, 연락처는 계속 묻지 않는다", () => {
     for (const piece of [
       "이 대화는 서비스 개선을 위해 글자로 저장돼요. 성함을 말씀해 주시겠어요?",
       "한 번만 여쭙니다",
+      "어느 항목에도 넣지 않습니다",
+      "전화번호, 주소, 결제 정보는 지금처럼 묻지 않습니다",
+      "[하지 않는 것]",
+    ]) {
+      expect(LIVE_NAME_ASK_BLOCK).toContain(piece);
+    }
+  });
+
+  it("실시간판: 앱이 첫 안내에서 이미 여쭈었으니 다시 묻지 않고, 성함을 들으면 고맙다고 한 뒤 제품을 묻는다", () => {
+    for (const piece of [
+      "앱이 첫 안내에서",
+      "저장 알림과 성함 질문을 당신이 다시 말하지 않습니다",
+      "님, 고맙습니다",
       "어느 항목에도 넣지 않습니다",
       "전화번호, 주소, 결제 정보는 지금처럼 묻지 않습니다",
       "[하지 않는 것]",
@@ -157,6 +184,8 @@ ${LIVE_NAME_BLOCK}`);
   });
 
   it("다른 지시문과 같은 낱말 규칙을 지킨다('반드시', '절대', '헤드셋' 없음)", () => {
-    for (const word of ["반드시", "절대", "헤드셋"]) expect(LIVE_NAME_BLOCK).not.toContain(word);
+    for (const block of [LIVE_NAME_BLOCK, LIVE_NAME_ASK_BLOCK]) {
+      for (const word of ["반드시", "절대", "헤드셋"]) expect(block).not.toContain(word);
+    }
   });
 });

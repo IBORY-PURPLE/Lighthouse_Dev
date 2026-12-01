@@ -196,7 +196,10 @@ export function createLiveRunner(deps: LiveRunnerDeps, initial: LiveState): Live
         current?.engine.listen(fx.sticky === true ? { keep: true, sticky: true } : { keep: true });
         return;
       case "ENGINE_START":
-        startEngine(fx.kind);
+        startEngine(fx.kind, fx.deferMic === true);
+        return;
+      case "ACQUIRE_MIC":
+        acquireMic();
         return;
       case "ENGINE_HOLD":
         cancelTurn();
@@ -439,7 +442,7 @@ export function createLiveRunner(deps: LiveRunnerDeps, initial: LiveState): Live
     releaseCurrent();
   }
 
-  function startEngine(kind: EngineKind): void {
+  function startEngine(kind: EngineKind, deferMic = false): void {
     gen += 1;
     const g = gen;
     releaseCurrent();
@@ -450,6 +453,11 @@ export function createLiveRunner(deps: LiveRunnerDeps, initial: LiveState): Live
     startController = controller;
     if (kind === "fallback") {
       launch(g, "fallback", controller, undefined);
+      return;
+    }
+    if (deferMic) {
+      // 마이크 없이 먼저 연결한다. 마이크는 이용자가 '말하기'를 누르면 ACQUIRE_MIC로 붙인다.
+      launch(g, "realtime", controller, undefined, true);
       return;
     }
     deps.setAudioSession("auto");
@@ -474,13 +482,54 @@ export function createLiveRunner(deps: LiveRunnerDeps, initial: LiveState): Live
     );
   }
 
-  function launch(g: number, kind: EngineKind, controller: AbortController, strm: MediaStream | undefined): void {
+  /** 마이크 없이 연결한 Realtime에 마이크를 붙인다. 받은 뒤 엔진이 바뀌었으면 놓는다. */
+  function acquireMic(): void {
+    const rec = current;
+    const g = gen;
+    if (!rec || rec.kind !== "realtime" || !rec.engine.attachMic) {
+      dispatch({ type: "MIC_DENIED" });
+      return;
+    }
+    const attach = rec.engine.attachMic.bind(rec.engine);
+    deps.setAudioSession("auto");
+    deps.requestStream().then(
+      async (got) => {
+        if (disposed || g !== gen || current !== rec) {
+          stopStream(got);
+          return;
+        }
+        if (!got) {
+          dispatch({ type: "MIC_DENIED" });
+          return;
+        }
+        const ok = await attach(got);
+        if (disposed || g !== gen || current !== rec) {
+          stopStream(got);
+          return;
+        }
+        if (!ok) {
+          stopStream(got);
+          dispatch({ type: "MIC_DENIED" });
+          return;
+        }
+        stopStream(stream);
+        stream = got;
+        rec.stream = got;
+        dispatch({ type: "MIC_READY" });
+      },
+      () => {
+        if (!disposed && g === gen) dispatch({ type: "MIC_DENIED" });
+      },
+    );
+  }
+
+  function launch(g: number, kind: EngineKind, controller: AbortController, strm: MediaStream | undefined, deferMic = false): void {
     const engine = deps.createEngine(kind);
     const rec: EngineRec = { gen: g, kind, engine, controller, stream: strm, unsub: () => {} };
     rec.unsub = engine.on((e) => onEngineEvent(rec, e));
     current = rec;
     engine
-      .start({ cid: state.cid, history: state.history, rate: state.rate, stream: strm, signal: controller.signal })
+      .start({ cid: state.cid, history: state.history, rate: state.rate, stream: strm, deferMic, signal: controller.signal })
       .catch(() => {
         // 엔진은 던지지 않기로 했지만, 던지면 연결 실패로 본다.
         if (disposed || g !== gen) return;

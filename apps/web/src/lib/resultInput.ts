@@ -8,7 +8,8 @@ export const RESULT_LIMITS = {
   maxCandidates: 3,
   nameMax: 100,
   urlMax: 2048,
-  guideMax: 1000,
+  // 리뷰 조건별 줄(최대 10줄·줄당 100자)과 문단(800자)이 함께 들어간다. DB는 글 길이를 보지 않는다.
+  guideMax: 2200,
   summaryMax: 12,
   labelMax: 30,
   valueMax: 200,

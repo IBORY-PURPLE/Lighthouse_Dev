@@ -58,6 +58,8 @@ export interface FakeLive {
     sent: Record<string, unknown>[];
     /** 만들어진 데이터 채널 수 */
     channels: number;
+    /** 마이크 없이 연결한 뒤 보내기 자리(addTransceiver)에 마이크 트랙을 끼운(replaceTrack) 횟수 */
+    micReplaced: number;
     open(): void;
     emit(event: object): void;
     fail(): void;
@@ -96,6 +98,16 @@ export async function installFakeLive(page: Page, options: FakeLiveOptions = {})
     // ---------- 가짜 읽어 주기 ----------
     const spoken: string[] = [];
     window.__spoken = spoken;
+    // 페이지가 옮겨 가면(접수 뒤 요청 목록 이동 등) window.__spoken은 새 페이지에서 비므로, 같은 탭의 읽기 기록을 sessionStorage에도 쌓는다.
+    const keep = (text: string) => {
+      try {
+        const all = JSON.parse(sessionStorage.getItem("lh.test.spoken") ?? "[]") as string[];
+        all.push(text);
+        sessionStorage.setItem("lh.test.spoken", JSON.stringify(all));
+      } catch {
+        // sessionStorage를 못 쓰는 문서(about:blank 등)에서는 쌓지 않는다.
+      }
+    };
     const tts = {
       hold: false,
       cancels: 0,
@@ -123,6 +135,7 @@ export async function installFakeLive(page: Page, options: FakeLiveOptions = {})
         value: {
           speak(u: FakeUtterance) {
             spoken.push(u.text);
+            keep(u.text);
             tts.rates.push(u.rate);
             current = u;
             if (tts.failNext > 0) {
@@ -302,6 +315,7 @@ export async function installFakeLive(page: Page, options: FakeLiveOptions = {})
     const rtc = {
       sent: [] as Record<string, unknown>[],
       channels: 0,
+      micReplaced: 0,
       open() {
         channel?.open();
       },
@@ -343,6 +357,15 @@ export async function installFakeLive(page: Page, options: FakeLiveOptions = {})
         setPc(this);
       }
       addTrack() {}
+      addTransceiver() {
+        return {
+          sender: {
+            async replaceTrack() {
+              rtc.micReplaced += 1;
+            },
+          },
+        };
+      }
       createDataChannel() {
         channel = new FakeChannel();
         rtc.channels += 1;
@@ -366,6 +389,9 @@ export async function installFakeLive(page: Page, options: FakeLiveOptions = {})
 export const POLL = { timeout: 15_000 };
 
 export const spokenOf = (page: Page): Promise<string[]> => page.evaluate(() => [...window.__spoken]);
+/** 같은 탭에서 페이지가 옮겨 간 뒤에도 이어지는 읽기 기록(처음부터 지금까지). */
+export const spokenAcross = (page: Page): Promise<string[]> =>
+  page.evaluate(() => JSON.parse(window.sessionStorage.getItem("lh.test.spoken") ?? "[]") as string[]);
 export const announcedOf = (page: Page): Promise<string[]> => page.evaluate(() => [...window.__fakeLive.announced]);
 export const earconsOf = (page: Page): Promise<string[]> => page.evaluate(() => [...(window.__lhEarconLog ?? [])]);
 

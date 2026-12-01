@@ -1067,3 +1067,95 @@ test.describe("두 창 · 휴대폰 393", () => {
     await expectNoAxe(page);
   });
 });
+
+// 2026-12-01: 이용자 조건이 있는 요청의 리뷰는 조건별 줄 + 맨 아래 문단이다. 줄마다 고치고, 검수를 마치면 결과 창(모달)에서 보낸다.
+test.describe("리뷰 조건별 줄 · 노트북 1440", () => {
+  test("초안이 조건별 줄과 문단으로 나오고, 줄마다 검사한 뒤 결과 창에서 보낸다", async ({ page }) => {
+    test.setTimeout(150_000);
+    await page.context().setExtraHTTPHeaders({ "x-forwarded-for": `e2e-${randomUUID()}` });
+    const registered = await page.request.post("/api/requests", {
+      data: {
+        clientRequestId: randomUUID(),
+        product: "소니 무선 헤드셋 사고 싶어요",
+        budget: "30만 원 안쪽",
+        condition: "새 제품",
+        details: {
+          summary: "제품은 소니 무선 헤드셋. 알고 싶은 정보는 통화 품질. 주요 용도는 출퇴근.",
+          qa: [
+            { q: "원하는 제품", a: "소니 무선 헤드셋" },
+            { q: "알고 싶은 정보", a: "통화 품질" },
+            { q: "주요 용도", a: "출퇴근" },
+            { q: "예산", a: "30만 원 안쪽" },
+          ],
+        },
+      },
+    });
+    expect(registered.status()).toBe(201);
+    const requestId = (await registered.json()).requestId as string;
+    await enterAs(page);
+    expect((await page.request.post(`/api/volunteer/requests/${requestId}/claim`)).status()).toBe(200);
+    await page.goto(`/volunteer/requests/${requestId}`);
+    await expect(page.getByTestId("research-stage")).toBeVisible();
+
+    await pickBought(page);
+    await pickModel(page);
+    await answerPros(page);
+    await uploadPhoto(page);
+    await pickAlt(page);
+    await answerReason(page);
+    await answerBenefits(page);
+    await skipRefs(page);
+    await makeReview(page);
+
+    // 초안: 이용자 요청 카드와 같은 이름의 줄 → 맨 아래 문단.
+    const card = page.getByRole("region", { name: "이용자에게 보낼 리뷰" });
+    const labels = card.locator(".vc-receipt-row dt");
+    await expect(labels).toHaveText(["요청 상품", "예산", "상품 상태 조건", "알고 싶은 정보", "주요 용도"]);
+    await expect(card.locator(".vc-receipt-row").nth(0)).toContainText(MODEL);
+    await expect(card.locator(".vc-receipt-row").nth(1)).toContainText("가격은 쇼핑몰에서 직접 확인해 주세요.");
+    await expect(card.locator(".vc-receipt-para")).toBeVisible();
+    await settle(page);
+    await page.screenshot({ path: "test-results/review-rows-draft.png" });
+
+    // 편집: 줄마다 입력칸. 첫 칸에 초점, 예산 칸은 고칠 수 없다.
+    await page.getByRole("button", { name: "검수하기" }).click();
+    await expect(page.getByRole("textbox", { name: "요청 상품" })).toBeFocused();
+    await expect(page.getByRole("textbox", { name: "예산" })).toHaveAttribute("readonly", "");
+    const use = page.getByRole("textbox", { name: "주요 용도" });
+    await use.fill("가격은 30만 원쯤이었어요.");
+    await page.getByRole("textbox", { name: "맨 아래 리뷰 문단" }).fill(GOOD_REVIEW);
+    await page.getByRole("button", { name: "검수 마치기" }).click();
+    await expect(page.locator(".vc-alert[role=alert]")).toContainText("주요 용도: 가격·재고·할인");
+    await expect(use).toHaveAttribute("aria-invalid", "true");
+    await settle(page);
+    await page.screenshot({ path: "test-results/review-rows-edit.png", fullPage: false });
+    await use.fill("출퇴근 지하철에서 쓰기 편하다고 했어요.");
+    await expectNoAxe(page);
+
+    // 검수를 마치면 결과 창(모달)이 열리고 [보내기]에 초점이 간다.
+    await page.getByRole("button", { name: "검수 마치기" }).click();
+    const result = page.getByRole("dialog", { name: "이용자에게 보낼 리뷰" });
+    await expect(result).toBeVisible();
+    const send = result.getByRole("button", { name: "보내기", exact: true });
+    await expect(send).toBeFocused();
+    await expect(result.locator(".vc-receipt-row").nth(4)).toContainText("출퇴근 지하철에서 쓰기 편하다고 했어요.");
+    await expect(result).toContainText(GOOD_REVIEW);
+    await settle(page);
+    await page.screenshot({ path: "test-results/review-rows-result.png" });
+    await expectNoAxe(page);
+
+    // Esc로 닫으면 [결과 보기]로 다시 연다.
+    await page.keyboard.press("Escape");
+    await expect(result).toBeHidden();
+    await page.getByRole("button", { name: "결과 보기" }).click();
+    await expect(result).toBeVisible();
+
+    await send.click();
+    const sent = page.getByTestId("sent-body");
+    await expect(sent).toBeVisible();
+    await expect(sent.locator(".vc-receipt-row dt")).toHaveText(["요청 상품", "예산", "상품 상태 조건", "알고 싶은 정보", "주요 용도"]);
+    await expect(sent).toContainText(GOOD_REVIEW);
+    await settle(page);
+    await page.screenshot({ path: "test-results/review-rows-sent.png" });
+  });
+});

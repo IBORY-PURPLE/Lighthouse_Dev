@@ -14,7 +14,7 @@ describe("결과 한도(resultInput)", () => {
       maxCandidates: 3,
       nameMax: 100,
       urlMax: 2048,
-      guideMax: 1000,
+      guideMax: 2200,
       summaryMax: 12,
       labelMax: 30,
       valueMax: 200,
@@ -52,10 +52,11 @@ describe("결과 한도(resultInput)", () => {
     expect(isHttpsLink("http://a.example")).toBe(false);
   });
 
-  it("가이드: 비워도 되고 1000자는 통과, 1001자는 too_long", () => {
+  // 2026-12-01: 리뷰가 조건별 줄(최대 10줄)과 문단을 함께 담아 한도를 1000자에서 2200자로 올렸다.
+  it("가이드: 비워도 되고 2200자는 통과, 2201자는 too_long", () => {
     expect(checkCandidate({ ...good(), guide: "" }).ok).toBe(true);
-    expect(checkCandidate({ ...good(), guide: "가".repeat(1000) }).ok).toBe(true);
-    expect(checkCandidate({ ...good(), guide: "가".repeat(1001) })).toEqual({ ok: false, error: "too_long" });
+    expect(checkCandidate({ ...good(), guide: "가".repeat(2200) }).ok).toBe(true);
+    expect(checkCandidate({ ...good(), guide: "가".repeat(2201) })).toEqual({ ok: false, error: "too_long" });
   });
 
   it("요약 항목: 12개는 통과, 13개는 too_long. 이름 30자·값 200자 한도, 빈 값은 invalid_request", () => {

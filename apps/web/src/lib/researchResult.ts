@@ -1,6 +1,7 @@
 import { RESULT_LIMITS } from "./resultInput";
 import { siteNameOf } from "./research";
 import { purchaseBadge, type ResearchView } from "./researchSession";
+import { formatReview, parseReview } from "./reviewFormat";
 import { candidateSearchUrl } from "./shopLinks";
 import type { SentCandidate } from "./volunteerView";
 
@@ -46,6 +47,12 @@ function withLinks(prefix: string, links: readonly { title: string; url: string 
     if (made) items.push(made);
   }
   return items;
+}
+
+/** 검수된 리뷰 글을 보낼 글로: 조건별 줄이 있으면 줄 구조(줄바꿈)를 지키고, 없으면 한 줄로 합친다. */
+function reviewGuide(text: string): string {
+  const parts = parseReview(text);
+  return parts.rows.length > 0 ? formatReview(parts.rows, parts.paragraph) : oneLine(text);
 }
 
 // ---- 대화형 세션 → 결과(design.md 4.11) -------------------------------------------------
@@ -100,7 +107,7 @@ export function buildResultFromSession(view: SessionResultView): SentCandidate[]
     {
       name,
       url: candidateSearchUrl(name),
-      guide: clip(oneLine(view.review.text ?? ""), RESULT_LIMITS.guideMax),
+      guide: clip(reviewGuide(view.review.text ?? ""), RESULT_LIMITS.guideMax),
       summary: summary.slice(0, RESULT_LIMITS.summaryMax),
     },
   ];

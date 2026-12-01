@@ -6,6 +6,7 @@ import {
   isClearConsent,
   isDecline,
   isPlausibleConsent,
+  isSendRequest,
   isScreenReaderEcho,
   matchLocalCommand,
   type LocalCommand,
@@ -103,6 +104,9 @@ export interface LiveState {
   manualTold: boolean;                // 이 페이지에서 '다음' 방식 안내를 읽었다
   remoteVoice: boolean;
   openingGuide: boolean;
+  askName: boolean;                   // 첫 안내에서 저장 알림과 성함 질문을 한다(서버 LIVE_ASK_NAME=on)
+  micDeferred: boolean;               // Realtime을 마이크 없이 연결했다. 이용자가 '말하기'를 눌러야 마이크를 받는다(2026-11-30 이용자 요청)
+  micAsking: boolean;                 // '말하기'를 눌러 마이크 허용을 기다린다(ACQUIRE_MIC → MIC_READY·MIC_DENIED)
 }
 
 export type LiveEvent =
@@ -131,7 +135,8 @@ export type LiveEffect =
   | { type: "ANNOUNCE"; channel: "status" | "alert"; text: string; endId?: string }
   | { type: "OPEN_TURN"; earcon: "turn" | "confirm"; settle: boolean; keep: boolean; sticky?: boolean }  // (뜸) → 신호음 → 150ms → 마이크. sticky: 말이 끊겨도 닫지 않는다
   | { type: "RELISTEN"; sticky?: boolean }             // 신호음 없이 인식만 다시 시작
-  | { type: "ENGINE_START"; kind: EngineKind }         // realtime이면 실행기가 마이크부터 받는다
+  | { type: "ENGINE_START"; kind: EngineKind; deferMic?: boolean }  // realtime이면 실행기가 마이크부터 받는다. deferMic: 마이크 없이 먼저 연결한다
+  | { type: "ACQUIRE_MIC" }                            // 마이크 없이 연결한 Realtime에 마이크를 붙인다. 결과는 MIC_READY·MIC_DENIED
   | { type: "ENGINE_HOLD" } | { type: "ENGINE_SUBMIT" }
   | { type: "ENGINE_CANCEL_LISTEN"; discard: boolean }
   | { type: "ENGINE_RESPOND"; text: string; source: "voice" | "text"; history: LiveTurn[] }
@@ -165,7 +170,7 @@ const MANUAL_MORE_GUARD_MS = 30_000;
 const DEFAULT_RETRY_AFTER_MS = 3_000;
 
 export function createInitialLive(o: {
-  cid: string; visit: "first" | "returning"; tts: boolean; speechAvailable: boolean; remoteVoice?: boolean;
+  cid: string; visit: "first" | "returning"; tts: boolean; speechAvailable: boolean; remoteVoice?: boolean; askName?: boolean;
 }): LiveState {
   return {
     phase: "idle",
@@ -217,6 +222,9 @@ export function createInitialLive(o: {
     parts: [],
     manualSubmit: false,
     manualTold: false,
+    askName: o.askName === true,
+    micDeferred: false,
+    micAsking: false,
   };
 }
 
@@ -332,6 +340,11 @@ const sessionWarnId = (s: LiveState): ScriptId => (s.reconnects >= MAX_RECONNECT
 function openTurn(c: Cx, o: { settle?: boolean; keep?: boolean; noWarn?: boolean } = {}): void {
   const s = c.s;
   const kind: "turn" | "confirm" = s.phase === "confirming" ? "confirm" : "turn";
+  if (s.micDeferred && s.inputMode === "voice") {
+    // 마이크를 아직 받지 않았다. 차례는 이용자가 '말하기'를 눌러 마이크를 받은 뒤에 연다(onMainButton → askMic).
+    s.mic = "off";
+    return;
+  }
   if (s.sessionWarnPending && !o.noWarn) {
     s.sessionWarnPending = false;
     closeMic(c);
@@ -391,15 +404,24 @@ function historyForRespond(s: LiveState): LiveTurn[] {
   return s.history;
 }
 
-function startEngine(c: Cx): void {
+function startEngine(c: Cx, o: { deferMic?: boolean } = {}): void {
   const s = c.s;
   s.engineReady = false;
   s.engine = null;
+  s.micDeferred = false;
+  s.micAsking = false;
   if (startedKind(s) === "fallback") {
     c.fx.push({ type: "ENGINE_START", kind: "fallback" });
     setTimer(c, "connect", CONNECT_TIMEOUT_MS);
-    // 연결이 CONNECT_SAY_MS를 넘길 때만 "연결하고 있어요"를 알린다(READY가 지운다).
+    // 연결이 CONNECT_SAY_MS를 넘길 때만 기다림 신호음을 낸다(READY가 지운다).
     setTimer(c, "connectSay", CONNECT_SAY_MS);
+  } else if (o.deferMic) {
+    // 첫 안내는 마이크 없이 연결해 Realtime 목소리로 읽는다. 마이크 허용 창은 이용자가 '말하기'를 누를 때 뜬다.
+    s.micDeferred = true;
+    c.fx.push({ type: "ENGINE_START", kind: "realtime", deferMic: true });
+    setTimer(c, "connect", CONNECT_TIMEOUT_MS);
+    setTimer(c, "connectSay", CONNECT_SAY_MS);
+    c.fx.push({ type: "WAIT_PULSE", on: true });
   } else {
     c.fx.push({ type: "ENGINE_START", kind: "realtime" });
     setTimer(c, "micWait", MIC_WAIT_MS);
@@ -430,6 +452,12 @@ function afterConnect(c: Cx): void {
     say(c, "confirm", confirmText(s, "confirmAgain"));
   } else {
     go(c, "listening");
+    if (s.micDeferred && s.inputMode === "voice") {
+      // 첫 안내가 '말하기' 단추를 가리켰다. 차례를 저절로 열지 않고 이용자가 누르기를 기다린다.
+      s.mic = "off";
+      c.fx.push({ type: "FOCUS", target: "main" });
+      return;
+    }
     if (s.manual && s.inputMode === "voice" && !s.manualTold) {
       // '다음' 방식은 처음 한 번 말로 알린다. 읽기가 끝나면 onSpeakEnd가 차례를 연다.
       s.manualTold = true;
@@ -461,7 +489,9 @@ function skipGuide(c: Cx): void {
 function readGuide(c: Cx, visit: "first" | "returning" | "new"): void {
   const s = c.s;
   const useRemote = hasRemoteVoice(s) && s.inputMode === "voice";
-  const gid = useRemote ? "guideRealtimeVoice" : guideFor(s.remoteVoice ? "first" : visit, s.inputMode);
+  const gid: ScriptId = useRemote
+    ? (s.askName ? "guideRealtimeVoiceName" : "guideRealtimeVoice")
+    : guideFor(s.remoteVoice ? "first" : visit, s.inputMode);
   const text = script(gid) + (!useRemote && s.inputMode === "voice" && !s.micOnce ? ` ${script("micHint")}` : "");
   if (s.history.length === 0) s.history = [aiCell(text, "asking", EMPTY_SLOTS)];
   s.lastReply = script(gid);
@@ -478,7 +508,7 @@ function beginGuide(c: Cx, visit: "first" | "returning" | "new"): void {
     s.openingGuide = true;
     s.resumeTo = "listening";
     go(c, "connecting");
-    startEngine(c);
+    startEngine(c, { deferMic: true });
     return;
   }
   readGuide(c, visit);
@@ -507,6 +537,7 @@ function enterPaused(c: Cx, o: { read?: ScriptId; silent?: boolean } = {}): void
   s.awaitingConsent = false;
   s.consentText = null;
   s.pendingTurn = null;
+  s.micAsking = false;
   go(c, "paused", { handled: true });
   if (!o.silent) {
     c.fx.push({ type: "EARCON", name: "pause" });
@@ -548,6 +579,7 @@ function enterEnded(c: Cx, o: { script?: ScriptId } = {}): void {
   s.pendingTurn = null;
   s.ask = null;
   s.sessionWarnPending = false;
+  s.micAsking = false;
   go(c, "ended", { handled: true });
   c.fx.push({ type: "EARCON", name: "end" });
   let id: ScriptId;
@@ -577,6 +609,8 @@ function enterError(c: Cx, kind: LiveErrorKind): void {
   s.pendingTurn = null;
   s.ask = null;
   s.sendPending = false;
+  s.micDeferred = false;
+  s.micAsking = false;
   s.error = kind;
   go(c, "error", { handled: true });
   c.fx.push({ type: "EARCON", name: "error" });
@@ -790,7 +824,7 @@ function runCommand(c: Cx, cmd: LocalCommand): void {
   }
 }
 
-/** 말로 끝냈다('끝내기'). 보내는 중이 아니면 마침 안내 뒤 화면이 /live 처음 상태로 돌아간다(화면이 이 대본 id를 보고 돌아간다). */
+/** 말로 끝냈다('끝내기'). 보내는 중이 아니면 마침 안내 뒤 화면이 상품 요청 화면(/request)으로 옮겨 간다(화면이 이 대본 id를 보고 옮긴다). */
 function endToHome(c: Cx): void {
   const s = c.s;
   if (s.sendPending) enterEnded(c);
@@ -845,7 +879,8 @@ function onUtterance(c: Cx, raw: string, source: "voice" | "text", engineEnded: 
   }
   // 5. 확인 상태의 되묻는 말과 분명한 동의
   if (s.phase === "confirming") {
-    if (hasQuestion(text) && isClearConsent(text.replace(/[?？]/g, ""))) {
+    // "네?"처럼 되묻는 말은 요약을 다시 읽는다. "보내줄래?"는 부탁이라 아래에서 바로 접수한다.
+    if (hasQuestion(text) && !isSendRequest(text) && isClearConsent(text.replace(/[?？]/g, ""))) {
       closeMic(c);
       sayScript(c, "confirmAgain", { summary: s.draft?.summary ?? "" });
       return;
@@ -967,6 +1002,8 @@ function onMainButton(c: Cx, kind: "main" | "hold"): void {
   switch (s.phase) {
     case "guiding":
       skipGuide(c);
+      // 안내 중에 '말하기'를 눌렀다. 마이크를 아직 받지 않았으면 바로 허용을 청한다.
+      if (isListenPhase(s.phase) && s.micDeferred) askMic(c);
       return;
     case "listening":
     case "confirming":
@@ -975,6 +1012,10 @@ function onMainButton(c: Cx, kind: "main" | "hold"): void {
           stopSpeak(c);
           openTurn(c);
         }
+        return;
+      }
+      if (s.micDeferred) {
+        askMic(c);
         return;
       }
       if (s.mic === "off") {
@@ -1022,9 +1063,64 @@ function onMainButton(c: Cx, kind: "main" | "hold"): void {
   }
 }
 
+/** 마이크 없이 연결한 Realtime에 마이크를 청한다('말하기'를 눌렀을 때). 이미 청했으면 아무것도 하지 않는다. */
+function askMic(c: Cx): void {
+  const s = c.s;
+  if (s.micAsking) return;
+  stopSpeak(c);
+  s.micAsking = true;
+  s.micSays = 0;
+  c.fx.push({ type: "ACQUIRE_MIC" });
+  // 허용 창을 못 찾는 이용자를 위해 잠시 뒤 소리로 알린다(onMicSayTimer).
+  setTimer(c, "micSay", MIC_SAY_FIRST_MS);
+}
+
+/** 마이크를 받았다(MIC_READY). '다음' 방식 안내를 아직 안 했으면 먼저 읽고, 아니면 바로 차례를 연다. */
+function onMicAttached(c: Cx): void {
+  const s = c.s;
+  const asked = s.micAsking;
+  s.micDeferred = false;
+  s.micAsking = false;
+  clearTimers(c, "micSay");
+  if (!asked || !isListenPhase(s.phase)) return;
+  if (s.speaking !== null) stopSpeak(c);
+  if (s.manual && s.inputMode === "voice" && !s.manualTold && s.phase === "listening") {
+    s.manualTold = true;
+    sayScript(c, "manualGuide");   // 읽기가 끝나면 onSpeakEnd가 차례를 연다
+    return;
+  }
+  openTurn(c, { settle: true });
+}
+
+/** 마이크를 받지 못했다(MIC_DENIED). 글자 입력으로 바꾸고 이유를 알린다. 읽기가 끝나면 입력 칸을 연다. */
+function onMicRefused(c: Cx): void {
+  const s = c.s;
+  const asked = s.micAsking;
+  s.micDeferred = false;
+  s.micAsking = false;
+  clearTimers(c, "micSay");
+  s.inputMode = "text";
+  if (!asked || !isListenPhase(s.phase)) return;
+  if (s.speaking !== null) stopSpeak(c);
+  sayScript(c, "micDenied");
+}
+
 /** 마이크 허용을 기다리는 동안의 소리 안내. 마이크가 닫혀 있을 때만 읽는다(자기 목소리가 인식에 섞이지 않게). */
 function onMicSayTimer(c: Cx): void {
   const s = c.s;
+  if (s.micAsking && isListenPhase(s.phase)) {
+    // '말하기'를 눌렀는데 허용 창의 답이 아직 없다. 몇 번만 알리고 그 뒤로는 조용히 기다린다.
+    if (s.speaking !== null) {
+      setTimer(c, "micSay", 4_000);
+      return;
+    }
+    s.micSays += 1;
+    if (s.micSays <= MIC_SAY_MAX) {
+      sayScript(c, "micWaiting");
+      setTimer(c, "micSay", MIC_SAY_REPEAT_MS);
+    }
+    return;
+  }
   if (s.phase === "connecting" && startedKind(s) === "realtime" && !s.engineReady) {
     // Realtime: 마이크를 받기 전에는 인식이 돌지 않는다. 앞 말이 아직 끝나지 않았으면 조금 뒤에 다시 본다.
     if (s.speaking === null) {
@@ -1066,8 +1162,10 @@ function onTimer(c: Cx, id: TimerId): void {
       onMicSayTimer(c);
       return;
     case "connectSay":
-      if (s.phase === "connecting" && s.speaking === null) {
-        c.fx.push({ type: "ANNOUNCE", channel: "status", text: "연결하고 있어요" });
+      // 화면 낭독기 알림("연결하고 있어요")은 곧 나올 Realtime·기기 목소리와 겹친다(2026-11-30 VoiceOver 실기기).
+      // Realtime 연결은 대기 펄스가 이미 울리므로 아무것도 더하지 않고, 펄스가 없는 fallback만 기다림 신호음을 한 번 낸다.
+      if (s.phase === "connecting" && s.speaking === null && startedKind(s) === "fallback") {
+        c.fx.push({ type: "EARCON", name: "wait" });
       }
       return;
     case "relisten":
@@ -1606,6 +1704,10 @@ function step(c: Cx, e: LiveEvent): void {
     }
 
     case "MIC_READY":
+      if (s.micDeferred) {
+        onMicAttached(c);
+        return;
+      }
       if (s.phase === "connecting" && startedKind(s) === "realtime" && !s.engineReady) {
         clearTimers(c, "micWait", "micSay");
         setTimer(c, "connect", CONNECT_TIMEOUT_MS);
@@ -1616,6 +1718,10 @@ function step(c: Cx, e: LiveEvent): void {
       return;
 
     case "MIC_DENIED":
+      if (s.micDeferred) {
+        onMicRefused(c);
+        return;
+      }
       if (s.phase === "connecting" && startedKind(s) === "realtime" && !s.engineReady) switchToFallback(c);
       return;
 

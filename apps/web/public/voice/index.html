@@ -16,7 +16,7 @@
 <body>
   <main class="shell">
     <section class="screen home active" id="home" aria-labelledby="home-title">
-      <h1 class="sr-only" id="home-title" tabindex="-1">LightHouse 상품 요청 서비스</h1>
+      <h1 class="home-title" id="home-title" tabindex="-1">LightHouse 상품 요청 서비스</h1>
       <p class="home-lead">상품을 요청하거나 내 구매 요청 목록을 확인할 수 있어요.</p>
       <div class="home-choices">
         <a class="home-choice home-choice-request" href="/request" aria-labelledby="new-request-title" aria-describedby="new-request-help">
@@ -63,6 +63,10 @@
       <article class="request-detail" aria-label="봉사자 리뷰">
         <h2 id="review-product"></h2>
         <p id="review-meta" class="review-meta" hidden></p>
+        <section class="review-part" aria-labelledby="review-rows-title" id="review-rows" hidden>
+          <h3 id="review-rows-title" tabindex="-1">요청 조건별 확인</h3>
+          <dl class="request-facts" id="review-rows-facts"></dl>
+        </section>
         <section class="review-part" aria-labelledby="review-text-title">
           <h3 id="review-text-title">검수를 마친 리뷰</h3>
           <p id="review-text" tabindex="-1"></p>
