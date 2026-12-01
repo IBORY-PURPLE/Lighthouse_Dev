@@ -553,7 +553,8 @@ export function LiveConversation({ full = false, remoteVoice = false }: { full?:
     return () => window.clearTimeout(timer);
   }, []);
 
-  // 말로 끝냈으면("끝내 줘" → "네") 마침 안내를 다 읽은 뒤 /live 처음 상태로 돌아간다.
+  // 말로 끝냈으면("끝내기") 마침 안내를 다 읽은 뒤 상품 요청 화면(/request)으로 옮겨 간다(2026-12-01 이용자 요청).
+  // 전에는 /live 처음 상태(대화 시작)로 돌아갔다. 끝난 대화 화면은 뒤로 가기 기록에 남기지 않는다.
   useEffect(() => {
     if (state.phase !== "ended") {
       goHomeRef.current = false;
@@ -565,7 +566,7 @@ export function LiveConversation({ full = false, remoteVoice = false }: { full?:
     }
     if (!goHomeRef.current) return;
     goHomeRef.current = false;
-    window.location.replace(`${window.location.pathname}${window.location.search}`);
+    window.location.replace("/request");
   }, [state.phase, state.speaking]);
 
   /** ? 단추: 말 명령 안내를 열고 닫는다. 대화 중에 열면 대화를 멈춘다(낭독기가 읽는 명령 낱말이 마이크로 들어가지 않게). */
