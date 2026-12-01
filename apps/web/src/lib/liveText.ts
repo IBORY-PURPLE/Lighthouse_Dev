@@ -131,11 +131,12 @@ export function groundSlots(input: LiveSlots, userTexts: string[]): LiveSlots {
   // AI가 자기 질문을 칸에 섞어 넣으면 질문 끝말("이제 천천히 답변해 주세요")이 남는다. 끝말은 언제나 먼저 지운다.
   const cued = [input.product, input.info, input.options, input.budget].some((v) => CUE_RE.test(v));
   const slots: LiveSlots = cued
-    ? { product: stripCue(input.product), info: stripCue(input.info), options: stripCue(input.options), budget: stripCue(input.budget) }
+    ? { ...input, product: stripCue(input.product), info: stripCue(input.info), options: stripCue(input.options), budget: stripCue(input.budget) }
     : input;
   const userFlat = flat(userTexts.join(" "));
   if (userFlat.length < 4) return slots;
   return {
+    ...slots,
     product: dropLeaked(slots.product, userFlat) || slots.product,
     info: dropLeaked(slots.info, userFlat),
     options: dropLeaked(slots.options, userFlat),
@@ -188,7 +189,7 @@ export function tidySlots(slots: LiveSlots): LiveSlots {
   const base = stripEnd(info);
   const cut = base.replace(INFO_TAIL, "").trim();
   if (cut && cut !== base) info = cut;
-  return { product: slots.product, info, options: dropBudget(slots.options), budget: slots.budget };
+  return { ...slots, info, options: dropBudget(slots.options) };
 }
 
 const NUMERAL = /[\d일이삼사오육칠팔구십백천만억]/;
@@ -211,7 +212,10 @@ function saysBudget(text: string, budget: string): boolean {
   return false;
 }
 
-/** 앱이 칸으로 만드는 요약. 가장 긴 경우에도 SUMMARY_MAX 이하(299자)다. */
+/**
+ * 앱이 칸으로 만드는 요약. 칸만 있으면 가장 긴 경우에도 SUMMARY_MAX 이하(299자)다.
+ * 조건표 답이 있으면 더 길 수 있다. 읽어 줄 때는 다 읽고, 저장하는 요약만 toLiveRequest가 자른다(조건은 질문·답으로도 따로 간다).
+ */
 export function summaryOf(slots: LiveSlots): string {
   const product = stripEnd(slots.product);
   const info = stripEnd(slots.info);
@@ -220,6 +224,8 @@ export function summaryOf(slots: LiveSlots): string {
   const parts: string[] = [];
   if (product) parts.push(`제품은 ${product}.`);
   if (info) parts.push(`알고 싶은 정보는 ${info}.`);
+  const conditions = (slots.conditions ?? []).map((c) => `${c.label} ${stripEnd(c.answer)}`);
+  if (conditions.length > 0) parts.push(`조건은 ${conditions.join(", ")}.`);
   if (options) parts.push(`옵션은 ${options}.`);
   // 예산 칸의 값이 옵션·정보 글에 그대로 들어 있을 때만 따로 읽지 않는다(같은 말을 두 번 하지 않으려고).
   // 값이 다르면 접수에 쓰는 예산 칸을 반드시 읽는다. 읽어 준 예산과 접수되는 예산이 달라지면 안 된다(Codex 3차 지적 2).

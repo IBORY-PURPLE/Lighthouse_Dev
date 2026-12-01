@@ -95,6 +95,8 @@ export interface StartClickDeps {
   pushed: boolean;
   pushState(): void;
   earcons: Pick<EarconPlayer, "unlock">;
+  /** Realtime 목소리를 낼 소리 요소를 click 안에서 열어 둔다. 없으면 건너뛴다. */
+  unlockVoice?(): void;
   setAudioSession(type: "playback" | "auto"): void;
   /** START 사건을 보낸다. 실행기가 같은 호출 스택에서 안내 낭독을 시작한다. */
   dispatchStart(): void;
@@ -121,10 +123,60 @@ export function runStartClick(deps: StartClickDeps): boolean {
     // 신호음이 막혀도 계속한다.
   }
   try {
+    deps.unlockVoice?.();
+  } catch {
+    // 열지 못해도 계속한다. 마이크를 받은 뒤에는 막히지 않는다.
+  }
+  try {
     deps.setAudioSession("playback");
   } catch {
     // 무시한다.
   }
   deps.dispatchStart();
   return pushed;
+}
+
+/** 아주 짧은 무음 WAV(8kHz, 8비트, 10ms)의 data URI. 소리 요소를 click 안에서 한 번 재생해 둘 때 쓴다. */
+export function silentWavDataUri(): string {
+  const n = 80;
+  const bytes = new Uint8Array(44 + n);
+  const view = new DataView(bytes.buffer);
+  const tag = (at: number, text: string) => {
+    for (let i = 0; i < text.length; i++) bytes[at + i] = text.charCodeAt(i);
+  };
+  tag(0, "RIFF");
+  view.setUint32(4, 36 + n, true);
+  tag(8, "WAVE");
+  tag(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);      // PCM
+  view.setUint16(22, 1, true);      // 모노
+  view.setUint32(24, 8000, true);   // 표본 빈도
+  view.setUint32(28, 8000, true);   // 초당 바이트
+  view.setUint16(32, 1, true);
+  view.setUint16(34, 8, true);      // 8비트
+  tag(36, "data");
+  view.setUint32(40, n, true);
+  bytes.fill(128, 44);              // 8비트 무음
+  let bin = "";
+  for (const b of bytes) bin += String.fromCharCode(b);
+  return `data:audio/wav;base64,${btoa(bin)}`;
+}
+
+/**
+ * click 안에서 소리 요소를 무음으로 한 번 재생해 둔다. 첫 안내는 마이크를 받기 전에 Realtime 목소리로 나온다.
+ * iOS Safari는 마이크를 쓰지 않는 페이지에서 사용자 동작 없이 시작한 소리를 막을 수 있어, 이렇게 열어 둔 요소를 엔진이 쓰게 한다.
+ */
+export function unlockMediaElement(el: HTMLMediaElement): void {
+  if (el.srcObject) return;   // 이미 연결 소리를 내는 중이다
+  el.src = silentWavDataUri();
+  void Promise.resolve(el.play()).then(
+    () => {
+      if (!el.srcObject) {
+        el.pause();
+        el.removeAttribute("src");
+      }
+    },
+    () => {},
+  );
 }
