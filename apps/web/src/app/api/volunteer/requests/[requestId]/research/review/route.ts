@@ -144,7 +144,7 @@ export async function PUT(
       const blocked = notReady(loaded.view);
       if (blocked) return failWith(409, blocked.error, "missing" in blocked ? { missing: blocked.missing } : {});
       const source = { view: loaded.view, context: await requestText(id, volunteerId, true) };
-      // 줄이 있으면 줄 이름·순서를 서버 목록과 대조하고 줄마다 검사한다(예산 줄은 서버 문장으로 바꾼다).
+      // 줄이 있으면 줄 이름·순서를 서버 목록과 대조하고 줄마다 검사한다(예산 줄만 봉사자가 확인한 가격을 쓸 수 있다).
       const checked = checkEditedReview(text, reviewRowsOf(source.context), reviewKnownMaterial(source));
       if (!checked.ok) return failWith(422, "review_blocked", { reasons: checked.reasons });
 
