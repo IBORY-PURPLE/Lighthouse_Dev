@@ -84,13 +84,14 @@ const DUPLICATE_ASK = /예산|가격|얼마|어떤\s?(?:상품|제품)|무엇을
 const RENAME: Record<string, string> = { "원하는 옵션": "선호 조건" };
 
 /**
- * 리뷰에 넣을 줄 하나. model: 기종 칸 값(AI 없음), fixed: 고정 문장(고칠 수 없음), ask: 이용자가 바란 조건(AI·봉사자가 채움).
+ * 리뷰에 넣을 줄 하나. model: 기종 칸 값(AI 없음), price: 예산 줄(AI 초안은 고정 문장, 봉사자만 확인한 가격을 쓴다),
+ * ask: 이용자가 바란 조건(AI·봉사자가 채움).
  * ask는 이용자가 말한 답(사실이 아니다)이다.
  */
 export interface ExpectedRow {
   id: string;
   label: string;
-  kind: "model" | "fixed" | "ask";
+  kind: "model" | "price" | "ask";
   ask?: string;
 }
 
@@ -104,7 +105,7 @@ export function reviewRowsOf(context: ReviewSource["context"]): ExpectedRow[] {
   if (!needs) return [];
   const rows: ExpectedRow[] = [
     { id: "r1", label: "요청 상품", kind: "model" },
-    { id: "r2", label: "예산", kind: "fixed" },
+    { id: "r2", label: "예산", kind: "price" },
   ];
   const seen = new Set(rows.map((row) => row.label));
   const push = (rawLabel: string, ask: string) => {
@@ -123,15 +124,23 @@ export function reviewRowsOf(context: ReviewSource["context"]): ExpectedRow[] {
   return rows;
 }
 
-/** 서버가 정하는 줄 값(기종·고정 문장). ask 줄은 null(AI나 봉사자가 채운다). */
+/** 서버가 정하는 초안 줄 값(기종·예산 기본 문장). ask 줄은 null(AI나 봉사자가 채운다). AI는 가격을 쓰지 않는다. */
 export function fixedRowValue(row: ExpectedRow, view: ReviewSource["view"]): string | null {
-  if (row.kind === "fixed") return ROW_BUDGET;
+  if (row.kind === "price") return ROW_BUDGET;
   if (row.kind === "model") return safeFact(slotText(view, "model"), ROW_EDIT_MAX) || ROW_NOT_FOUND;
   return null;
 }
 
-/** 줄 값 검사(통과하면 빈 목록). 한 줄·두 문장 이하·길이, 목록·기호, 금액·재고, 없는 기종, 주소, 전화번호. */
-export function checkReviewRow(value: string, material: readonly string[], mode: "ai" | "edit"): string[] {
+/**
+ * 줄 값 검사(통과하면 빈 목록). 한 줄·두 문장 이하·길이, 목록·기호, 금액·재고, 없는 기종, 주소, 전화번호.
+ * price: 봉사자가 구매 화면에서 확인한 가격을 쓰는 예산 줄. 가격·할인 표현만 허용하고 나머지 검사는 같다.
+ */
+export function checkReviewRow(
+  value: string,
+  material: readonly string[],
+  mode: "ai" | "edit",
+  options: { price?: boolean } = {},
+): string[] {
   const reasons: string[] = [];
   const text = value.trim();
   const normalized = text.normalize("NFKC");
@@ -141,13 +150,20 @@ export function checkReviewRow(value: string, material: readonly string[], mode:
   if (/\n/.test(text)) reasons.push("한 줄로 써 주세요.");
   if (sentencesOf(text).length > 2) reasons.push("두 문장 이하로 써 주세요.");
   if (new RegExp(SYMBOLS.source).test(text) || /^\s*(?:[-•]|\d+[.)])\s/.test(text)) reasons.push("목록이나 기호가 들어 있어요.");
-  if (hasForbidden(text)) reasons.push("가격·재고·할인으로 보이는 표현이 있어요.");
+  if (options.price) {
+    if (STOCK.test(normalized)) reasons.push("재고·품절 이야기는 넣지 않아요.");
+  } else if (hasForbidden(text)) {
+    reasons.push("가격·재고·할인으로 보이는 표현이 있어요. 가격은 '예산' 줄에 적어 주세요.");
+  }
   const unknown = unknownModelTokens(text, material);
   if (unknown.length > 0) reasons.push(`자료에 없는 기종 이름이 있어요: ${[...new Set(unknown)].slice(0, 3).join(", ")}`);
   if (/https?:\/\/|www\./i.test(normalized) || new RegExp(BARE_DOMAIN.source, "i").test(normalized)) reasons.push("주소(링크)는 넣지 않아요.");
   if (PHONE.test(normalized)) reasons.push("전화번호처럼 보이는 숫자는 넣지 않아요.");
   return reasons;
 }
+
+/** 예산 줄에서도 막는 재고·판매 상태 표현(가격과 달리 봉사자가 보는 순간에만 맞다). */
+const STOCK = /재고|품절|매진|완판|솔드\s?아웃|재입고|(?:남은|잔여)\s*수량|수량\s*한정/;
 
 const URL_TOKEN = /https?:\/\/\S+|www\.\S+/gi;
 // 문단에 넣지 않는 것: 주소 모양(도메인 이름 포함)과 마크다운·목록 기호. 칸 값을 쓰기 전에 이것도 뺀다(틀 문단이 검사에 걸리지 않게).
@@ -488,7 +504,8 @@ export function composeReview(
 }
 
 /**
- * 봉사자가 고친 리뷰 글 검사. 줄 이름·순서는 서버 목록과 같아야 하고, 예산 줄은 서버 문장으로 바꾸며, 빈 줄은 고정 문장으로 채운다.
+ * 봉사자가 고친 리뷰 글 검사. 줄 이름·순서는 서버 목록과 같아야 한다. 예산 줄은 봉사자가 확인한 가격을 쓸 수 있고(비우면 기본 문장),
+ * 다른 빈 줄은 '확인하지 못했어요'로 채운다.
  * 통과하면 저장할 글(text), 아니면 이유 목록. 줄 이유는 "줄 이름: …" 모양이라 화면이 그 줄 아래에 보인다.
  */
 export function checkEditedReview(
@@ -507,13 +524,16 @@ export function checkEditedReview(
   }
   const reasons: string[] = [];
   const filled: ReviewRow[] = rows.map((row, index) => {
-    if (row.kind === "fixed") return { label: row.label, value: ROW_BUDGET };
-    const value = oneLine(parts.rows[index].value) || ROW_NOT_FOUND;
-    for (const reason of checkReviewRow(value, known, "edit")) reasons.push(`${row.label}: ${reason}`);
+    const price = row.kind === "price";
+    const value = oneLine(parts.rows[index].value) || (price ? ROW_BUDGET : ROW_NOT_FOUND);
+    for (const reason of checkReviewRow(value, known, "edit", { price })) reasons.push(`${row.label}: ${reason}`);
     return { label: row.label, value };
   });
   const paragraph = oneLine(parts.paragraph);
-  for (const reason of checkReviewText(paragraph, known, "edit")) reasons.push(`리뷰 문단: ${reason}`);
+  for (const reason of checkReviewText(paragraph, known, "edit")) {
+    const hint = reason.startsWith("가격·재고·할인") ? " 가격은 '예산' 줄에 적어 주세요." : "";
+    reasons.push(`리뷰 문단: ${reason}${hint}`);
+  }
   if (charCount(paragraph) > REVIEW_PARAGRAPH_MAX) {
     reasons.push(`리뷰 문단: ${REVIEW_PARAGRAPH_MAX}자 이하로 써 주세요. 지금은 ${charCount(paragraph)}자예요.`);
   }
