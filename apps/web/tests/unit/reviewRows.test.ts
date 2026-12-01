@@ -91,7 +91,7 @@ describe("리뷰 줄 목록", () => {
       "원하는 브랜드",
       "선호 조건",
     ]);
-    expect(rows.map((row) => row.kind).slice(0, 3)).toEqual(["model", "fixed", "ask"]);
+    expect(rows.map((row) => row.kind).slice(0, 3)).toEqual(["model", "price", "ask"]);
     expect(rows.find((row) => row.label === "원하는 브랜드")?.ask).toBe("Bose");
   });
 
@@ -141,6 +141,16 @@ describe("줄 검사", () => {
     expect(checkReviewRow(ROW_NOT_FOUND, KNOWN, "ai")).toEqual([]);
     expect(checkReviewRow(ROW_BUDGET, KNOWN, "edit")).toEqual([]);
   });
+
+  it("예산 줄은 봉사자가 확인한 가격을 쓸 수 있고, 재고·주소·전화번호는 그래도 막는다", () => {
+    expect(checkReviewRow("32만 9천 원이에요. 예산 안이에요.", KNOWN, "edit", { price: true })).toEqual([]);
+    expect(checkReviewRow("할인가 329,000원으로 확인했어요.", KNOWN, "edit", { price: true })).toEqual([]);
+    expect(checkReviewRow("32만 원인데 품절이에요.", KNOWN, "edit", { price: true }).join()).toContain("재고");
+    expect(checkReviewRow("32만 원, www.example.com", KNOWN, "edit", { price: true }).join()).toContain("주소");
+    expect(checkReviewRow("32만 원, 010-1234-5678", KNOWN, "edit", { price: true }).join()).toContain("전화번호");
+    // 예산이 아닌 줄은 그대로 가격을 막고, 예산 줄에 적으라고 알려 준다.
+    expect(checkReviewRow("32만 원이에요.", KNOWN, "edit").join()).toContain("'예산' 줄");
+  });
 });
 
 describe("초안 만들기", () => {
@@ -179,11 +189,15 @@ describe("봉사자가 고친 리뷰 검사", () => {
   const rows = reviewRowsOf(CONTEXT);
   const draft = composeReview(rows, makeView(), PARAGRAPH, {}, KNOWN);
 
-  it("고정 줄은 서버 문장으로, 빈 줄은 고정 문장으로 채워 통과시킨다", () => {
+  it("예산 줄에 봉사자가 확인한 가격을 쓰면 그대로 저장한다", () => {
     const parts = parseReview(draft);
     const edited = formatReview(
       parts.rows.map((row) =>
-        row.label === "예산" ? { ...row, value: "아무 말" } : row.label === "주요 용도" ? { ...row, value: "음악 듣기에 좋다고 했어요." } : row,
+        row.label === "예산"
+          ? { ...row, value: "32만 9천 원이에요. 예산 안이에요." }
+          : row.label === "주요 용도"
+            ? { ...row, value: "음악 듣기에 좋다고 했어요." }
+            : row,
       ),
       PARAGRAPH,
     );
@@ -191,8 +205,22 @@ describe("봉사자가 고친 리뷰 검사", () => {
     expect(checked.ok).toBe(true);
     if (!checked.ok) return;
     const saved = parseReview(checked.text);
-    expect(saved.rows.find((row) => row.label === "예산")?.value).toBe(ROW_BUDGET);
+    expect(saved.rows.find((row) => row.label === "예산")?.value).toBe("32만 9천 원이에요. 예산 안이에요.");
     expect(saved.rows.find((row) => row.label === "주요 용도")?.value).toBe("음악 듣기에 좋다고 했어요.");
+  });
+
+  it("예산 줄에 재고를 쓰거나 문단에 가격을 쓰면 막는다", () => {
+    const parts = parseReview(draft);
+    const stock = formatReview(
+      parts.rows.map((row) => (row.label === "예산" ? { ...row, value: "32만 원인데 재고가 없어요." } : row)),
+      PARAGRAPH,
+    );
+    const stockChecked = checkEditedReview(stock, rows, KNOWN);
+    expect(stockChecked.ok).toBe(false);
+    if (!stockChecked.ok) expect(stockChecked.reasons.join()).toContain("예산: 재고");
+    const priced = checkEditedReview(formatReview(parts.rows, `${PARAGRAPH} 가격은 32만 원이에요.`), rows, KNOWN);
+    expect(priced.ok).toBe(false);
+    if (!priced.ok) expect(priced.reasons.join()).toContain("가격은 '예산' 줄에 적어 주세요.");
   });
 
   it("줄 이름·개수를 바꾸면 막는다", () => {

@@ -1117,10 +1117,13 @@ test.describe("리뷰 조건별 줄 · 노트북 1440", () => {
     await settle(page);
     await page.screenshot({ path: "test-results/review-rows-draft.png" });
 
-    // 편집: 줄마다 입력칸. 첫 칸에 초점, 예산 칸은 고칠 수 없다.
+    // 편집: 줄마다 입력칸. 첫 칸에 초점. 예산 칸은 빈 칸으로 열리고 봉사자가 확인한 가격을 쓴다.
     await page.getByRole("button", { name: "검수하기" }).click();
     await expect(page.getByRole("textbox", { name: "요청 상품" })).toBeFocused();
-    await expect(page.getByRole("textbox", { name: "예산" })).toHaveAttribute("readonly", "");
+    const budget = page.getByRole("textbox", { name: "예산" });
+    await expect(budget).not.toHaveAttribute("readonly", "");
+    await expect(budget).toHaveValue("");
+    await budget.fill("27만 9천 원이에요. 예산 안이에요.");
     const use = page.getByRole("textbox", { name: "주요 용도" });
     await use.fill("가격은 30만 원쯤이었어요.");
     await page.getByRole("textbox", { name: "맨 아래 리뷰 문단" }).fill(GOOD_REVIEW);
@@ -1138,6 +1141,7 @@ test.describe("리뷰 조건별 줄 · 노트북 1440", () => {
     await expect(result).toBeVisible();
     const send = result.getByRole("button", { name: "보내기", exact: true });
     await expect(send).toBeFocused();
+    await expect(result.locator(".vc-receipt-row").nth(1)).toContainText("27만 9천 원이에요. 예산 안이에요.");
     await expect(result.locator(".vc-receipt-row").nth(4)).toContainText("출퇴근 지하철에서 쓰기 편하다고 했어요.");
     await expect(result).toContainText(GOOD_REVIEW);
     await settle(page);
