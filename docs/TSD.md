@@ -472,7 +472,8 @@ v2의 §8.7 `POST /api/volunteer/extract-text`(이미지 조각 하나의 글자
 | `LIVE_REALTIME_MODEL` | `gpt-realtime-2.1-mini` | Realtime 모델 |
 | `LIVE_REALTIME_VAD` | `server` | 말 끝 판정. 기본은 `server_vad`(침묵 1.2초 뒤에 차례를 넘긴다). `semantic`이면 `semantic_vad`다. 2026-11-24 로컬 실호출에서 `semantic_vad`가 두 문장 사이의 쉼에서 차례를 끊어 뒷말이 버려진 일이 있어 기본값을 바꿨다 |
 | `LIVE_REALTIME_REASONING` | `minimal` | `reasoning.effort` 값. `off`면 필드를 뺀다 |
-| `LIVE_MAX_SESSION_SEC` | 270 | 세션 길이 상한. 60~280으로 자른다 |
+| `LIVE_MAX_SESSION_SEC` | 600 | 통화 한 번의 길이 상한(10분, 2026-11-30 이용자 결정). 60~600으로 자른다. 시간이 다 되면 저절로 다시 연결하지 않는다 |
+| `LIVE_PLAN_REASONING` | `none` | 필수 조건표를 만드는 글 모델(`gpt-6-luna`)의 추론. `low`만 켠다 |
 | `LIVE_DAILY_SESSION_CAP` | 10 | 하루 Realtime 세션 수. 첫 통화부터 재는 고정 24시간 창, 인스턴스별. 0~200 |
 | `LIVE_TRANSCRIBE_LANG` | `ko` | 전사 언어(ISO-639-1). `""`면 뺀다 |
 | `LIVE_REAL_CALL_BUDGET` | 없음(제한 없음) | 이 서버 프로세스가 OpenAI로 보낼 수 있는 유료 호출 수. 로컬 실호출 점검에서 남은 횟수를 넣는다. 프로세스 메모리라 서버를 다시 띄우면 0부터 센다 |
@@ -482,7 +483,7 @@ v2의 §8.7 `POST /api/volunteer/extract-text`(이미지 조각 하나의 글자
 | `LIVE_LOG_UNTIL` | 없음(끝 없음) | 대화 기록을 받는 마지막 날(`YYYY-MM-DD`, 한국 시간 그 날짜의 끝까지). 지나면 `LIVE_LOG`가 켜져 있어도 받지 않는다. 변수가 있는데 빈 값이거나 모양이 틀리면 꺼짐으로 본다(오타로 약속한 날짜 뒤에도 저장되는 일을 막는다) |
 | `LIVE_ASK_NAME` | 끔 | `on`이면 AI 지시문 끝에 성함 여쭙기(`liveInstructions.ts`의 `LIVE_NAME_BLOCK`)를 붙인다. AI가 대화 첫 답에서 저장 사실을 알리고 성함을 한 번 묻는다. 성함은 대화 기록에만 남는다. QA 기간에만 켠다 |
 
-**라우트 5개** (모두 `runtime = "nodejs"`, `dynamic = "force-dynamic"`, 응답 `Cache-Control: no-store`)
+**라우트 6개** (모두 `runtime = "nodejs"`, `dynamic = "force-dynamic"`, 응답 `Cache-Control: no-store`)
 
 | 라우트 | 제한 | 요청 → 응답 |
 |---|---|---|
@@ -490,15 +491,16 @@ v2의 §8.7 `POST /api/volunteer/extract-text`(이미지 조각 하나의 글자
 | `POST /api/live/chat` | 20회/분(IP), 하루 600턴(인스턴스 전체), 본문 64KiB, `maxDuration` 30 | `{sessionId, message, history}` → 200 `{reply, status: "asking"\|"confirming"\|"done"\|"ended", slots}`. `history`에는 이번 말이 없고 서버가 한 번 붙인다. 오류는 `{error, code}`: 404 `disabled`, 429 `rate_limited`·`daily_cap`·`budget`, 413 `too_large`, 400 `bad_request`, 503 `not_configured`, 504 `timeout`, 502 `failed` |
 | `POST /api/live/call` | 3회/10분(IP), 본문 16,384바이트, `maxDuration` 300 | `Content-Type: application/sdp`, 본문 offer SDP(`?rate=slow\|normal\|fast`). 성공 200 `{engine:"realtime", sdp, callId, maxSessionSec, warnBeforeSec, maxTurns}`. 쓸 수 없으면 200 `{engine:"fallback", reason: "rate_limited"\|"disabled"\|"mock"\|"no_key"\|"daily_cap"\|"budget"\|"upstream"}`. 404 `disabled`, 415 `unsupported`, 403 `forbidden`(다른 출처), 413 `too_large`, 400 `invalid_sdp` |
 | `POST /api/live/hangup` | 10회/분(IP), 본문 1,024바이트, `maxDuration` 15 | `{callId, turns?}` → 언제나 204. 모양이 맞는 `callId`를 끊고 쓰지 않은 예산을 돌려준다 |
+| `POST /api/live/plan` | 20회/10분(IP), 하루 200회(인스턴스), 본문 4,096바이트 | `{mode: "initial"\|"followup", product, heard}` → 200 `{plan}` 또는 `{plan:null, reason}`. Realtime을 쓸 수 있을 때만 `gpt-6-luna`를 부른다(`store:false`, 6초 마감). 화면은 `plan`이 없거나 7초를 넘기면 기본 조건표를 쓴다 |
 | `POST /api/live/log` | 1,200회/분(IP), 120회/분(기기), 본문 32,768바이트, 줄 40개, `maxDuration` 10 | `{label, entries:[{cid, seq, kind, tag, body, phase, engine, atMs}]}` → 200 `{stored, reason: "saved"\|"off"\|"ended"\|"no_label"\|"no_device"\|"empty"\|"capped"\|"unavailable"\|"failed"}`. 잠깐의 저장 오류는 503, 횟수 제한은 429. 기기 ID는 쿠키 `lh_device`에서 읽기만 하고 새로 심지 않는다. 모양은 `liveLogWire.ts` |
 
 **서버 계약**
 - 글자 대화(`/api/live/chat`): OpenAI Responses API, 모델 `OPENAI_MODEL`(없으면 `gpt-4.1-mini`), `max_output_tokens` 500, JSON 모드, `store: false`, 25초 마감. 기록 검사는 `/api/voice/chat`의 `readVoiceBody`를 가져다 쓴다(`voiceChat.ts`는 고치지 않았다). 지시문은 `liveInstructions.ts`. `LLM_MODE=mock`이면 `mockLiveText`의 고정 대화다(호출 0회). AI 칸의 기록은 JSON 글(`encodeAiTurn`)로 주고받고, 전화번호는 칸과 답에서 가린다.
 - 서버 관문(`gateLiveResult`): AI가 `done`이라 해도 직전 AI 칸이 `confirming`이 아니거나, 이용자 말에 물음표가 있거나 화면 낭독 메아리이거나 분명한 동의가 아니면 `confirming`(제품이 없으면 `asking`)으로 낮춘다. 로그 꼬리표 `gate=downgraded`.
 - Realtime 통화(`/api/live/call`) 검사 순서: 기능 켜짐 → 콘텐츠 타입 → 출처 → IP 제한 → 본문 크기·모양 → `realtimeGate` → 하루 자리 잡기(OpenAI를 부르기 전, `await` 없이) → 실호출 예산(`1 + maxTurns`) → OpenAI 호출(8초 마감, `POST /v1/realtime/calls`) → `call_id` 확인. `call_id`를 얻지 못하면 answer SDP를 넘기지 않는다. 성공하면 통화 장부에 적고(`rememberCall`) 응답 뒤 `LIVE_MAX_SESSION_SEC + 10`초에 끊는 예약을 건다(`scheduleHangup`).
-- 세션 설정(`buildRealtimeSession`): GA 표기. 음성 `marin`, 출력 `["audio"]`, `create_response:false`·`interrupt_response:false`(응답은 앱이 `response.create`로 시킨다), 도구 `confirm_request`·`register_request`·`end_conversation`, `max_output_tokens` 400, `truncation:"auto"`. 출력 빠르기는 `rate`가 slow면 0.85, normal이면 1.0, fast면 1.2다.
+- 세션 설정(`buildRealtimeSession`): GA 표기. 음성 `marin`, 출력 `["audio"]`, `create_response:false`·`interrupt_response:false`(응답은 앱이 `response.create`로 시킨다), 도구 `plan_conditions`·`record_answers`·`confirm_request`·`register_request`·`end_conversation`, `max_output_tokens` 400, `truncation:"auto"`. 출력 빠르기는 `rate`가 slow면 0.85, normal이면 1.0, fast면 1.2다.
 - 통화를 끊는 길(모두 최선 노력): 화면이 닫을 때 `/api/live/hangup`, 같은 인스턴스의 예약 끊기, `/api/live/call`이 불릴 때의 `sweepCalls`. 통화 장부와 하루 자리는 인스턴스 메모리라서, 인스턴스가 다르면 장부를 못 본다.
-- 실호출 예산: OpenAI로 가는 유료 호출 1번이 1회다. 통화 만들기 때 `1 + maxTurns`를 미리 쓰고, 화면이 hangup에서 알려 준 실제 턴 수만큼만 남기고 돌려준다(`maxTurns`는 `LIVE_MAX_TURNS` 30과 남은 예산 - 1 가운데 작은 쪽).
+- 실호출 예산: OpenAI로 가는 유료 호출 1번이 1회다. 통화 만들기 때 `1 + maxTurns`를 미리 쓰고, 화면이 hangup에서 알려 준 실제 턴 수만큼만 남기고 돌려준다(`maxTurns`는 `LIVE_MAX_TURNS` 200과 남은 예산 - 1 가운데 작은 쪽). 200은 대화를 끊는 상한이 아니라 반복 호출이 새는 것을 막는 안전장치다.
 - 로그는 `<METHOD> <경로> <상태> <ms>ms` 뒤에 `key=value` 꼬리표(`engine`, `reason`, `cap`, `budget`, `upstream`, `gate`)만 남긴다. 이용자 말, AI 답, SDP, `callId`, 기기 ID, 상품명은 남기지 않는다. 브라우저 콘솔에도 대화를 찍지 않는다. 대화 글이 남는 곳은 `live_events` 표 하나뿐이다(아래 '대화 기록').
 
 **대화 기록(QA 분석용, 2026-11-24 이용자 결정)**
@@ -514,7 +516,8 @@ v2의 §8.7 `POST /api/volunteer/extract-text`(이미지 조각 하나의 글자
 - 병합만으로 운영에 열리지 않는다. `LIVE_ENABLED`는 운영에서 `on`일 때만 켜지고, Realtime은 `LIVE_REALTIME=on`이어야 한다. 여는 것은 사람이 정한다.
 - `/api/live/chat`은 `/api/voice/chat`과 제한기가 따로다. 두 경로를 합치면 IP 하나가 분당 40회까지 유료 글자 LLM을 부를 수 있다.
 - 표준 키(`OPENAI_API_KEY`)는 서버에만 있다. 임시 키(`client_secrets`)를 쓰지 않는 이유는 서버가 세션 설정을 고정하고 `call_id`를 쥐어 끊을 수 있게 하려는 것이다.
-- 브라우저는 데이터 채널로 `session.update`를 보내 세션 설정을 바꿀 수 있다. 우리 화면은 보내지 않지만 조작한 화면은 할 수 있어서, 돈은 통화 끊기(270초), 하루 상한(10세션), OpenAI 쪽 프로젝트 예산 한도로 묶고 접수는 화면 관문과 서버 검사를 거친다. 통화당 턴 상한(30)은 우리 화면이 스스로 지키는 장치일 뿐 서버가 강제하지 못한다(응답 요청은 브라우저와 OpenAI 사이에서 오간다). 그래서 비용 방어선으로 세지 않는다. 서버가 통화를 지켜보며 끊는 장치(서버 감시)는 아직 없고, 운영에서 Realtime을 켜기 전에 정해야 한다. 서버가 실제로 기대할 수 있는 끊기는 "화면 hangup"과 "같은 인스턴스의 예약 끊기" 둘뿐이다.
+- 브라우저는 데이터 채널로 `session.update`를 보내 세션 설정을 바꿀 수 있다. 우리 화면은 보내지 않지만 조작한 화면은 할 수 있어서, 돈은 통화 끊기(600초), 하루 상한(10세션), OpenAI 쪽 프로젝트 예산 한도로 묶고 접수는 화면 관문과 서버 검사를 거친다. 통화당 턴 상한(200)은 우리 화면이 스스로 지키는 장치일 뿐 서버가 강제하지 못한다(응답 요청은 브라우저와 OpenAI 사이에서 오간다). 그래서 비용 방어선으로 세지 않는다. 서버가 통화를 지켜보며 끊는 장치(서버 감시)는 아직 없고, 운영에서 Realtime을 켜기 전에 정해야 한다. 서버가 실제로 기대할 수 있는 끊기는 "화면 hangup"과 "같은 인스턴스의 예약 끊기" 둘뿐이다. 통화 상한 600초는 `/api/live/call`의 `maxDuration` 300초보다 길어서, Vercel에서는 예약 끊기가 돌기 전에 함수가 끝난다(로컬 `next start`에는 이 제한이 없다). 요금제의 함수 시간 한도를 확인하기 전에는 `maxDuration`을 올리지 않는다.
+- **필수 조건 질문(2026-11-30):** Realtime은 제품을 들으면 `plan_conditions`를 부르고, 화면이 `/api/live/plan`으로 조건표를 받아 다음 질문 하나만 도구 결과로 돌려준다. 답은 `record_answers`로 적는다. 질문은 처음 최대 4개(브랜드·예산 포함)에 답을 본 뒤 1개까지 더한다. 전자 기기는 브랜드를 묻고, 화면 읽기 프로그램·장애·시력·연락처 질문은 `liveConditions.ts`가 버린다. 확인 요약과 접수의 조건 답은 모델이 옮겨 적은 글이 아니라 앱의 조건표에서 붙인다. 글자판 예비 엔진은 세 가지를 묻는 앞 흐름 그대로다.
 - 비용 어림(추정, 1달러 = 1,400원): Realtime mini는 말하는 1분에 약 0.035달러, 한 세션 4.5분에 약 220원이다. 서버 끊기가 동작하지 않는 최악(세션 하나가 OpenAI 상한 60분)이면 세션당 약 2.1달러, 하루 10세션이면 약 2.9만 원이다.
 - 운영에서 Realtime을 켜는 조건: 사람이 켜기로 정했다, OpenAI 프로젝트 예산 한도가 실제로 막는지 확인했다, 서버 끊기가 배포 환경에서 동작함을 확인했다(`maxDuration = 300`과 예약 끊기), 로컬 실호출 점검을 통과했다.
 - 동의 관문의 위협 모델: 화면 쪽 관문과 `/api/live/chat`의 서버 관문은 **모델의 실수와 잘못 알아들은 말**로 접수되는 일을 막는 장치다. 서버는 대화를 저장하지 않고 화면이 보낸 기록을 믿으므로, 조작한 화면이 기록을 꾸미는 것은 막지 못한다. 접수 API(`POST /api/requests`)가 원래 로그인 없이 열려 있어 이 관문을 위조 방어선으로 세지 않는다.

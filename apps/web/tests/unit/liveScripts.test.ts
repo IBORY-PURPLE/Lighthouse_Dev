@@ -51,7 +51,8 @@ describe("대본 표", () => {
 
   it("자리 말(아래, 위, 가운데, 왼쪽, 오른쪽)이 없다", () => {
     for (const id of SCRIPT_IDS) {
-      expect(/아래|위|가운데|왼쪽|오른쪽/.test(text(id)), id).toBe(false);
+      // '위해'(서비스 개선을 위해)는 자리 말이 아니다.
+      expect(/아래|위(?!해)|가운데|왼쪽|오른쪽/.test(text(id)), id).toBe(false);
     }
   });
 
@@ -62,9 +63,22 @@ describe("대본 표", () => {
   });
 
   it("모든 대본이 100음절 이하다({summary} 제외)", () => {
+    // 성함을 묻는 Realtime 첫 안내만 예외다. 소개·저장 알림·성함 질문·단추 안내를 한 번에 읽으라는 이용자 요청(2026-11-30)이다.
+    const LONG: Partial<Record<ScriptId, number>> = { guideRealtimeVoiceName: 120 };
     for (const id of SCRIPT_IDS) {
-      expect(countSyllables(text(id)), id).toBeLessThanOrEqual(SCRIPT_MAX_SYLLABLES);
+      expect(countSyllables(text(id)), id).toBeLessThanOrEqual(LONG[id] ?? SCRIPT_MAX_SYLLABLES);
     }
+  });
+
+  it("Realtime 첫 안내는 띵 대신 '말하기' 단추와 마이크 허용을 가리키고, 성함판은 저장 알림과 성함 질문을 함께 한다", () => {
+    for (const id of ["guideRealtimeVoice", "guideRealtimeVoiceName"] as const) {
+      const t = text(id);
+      expect(t.startsWith("안녕하세요. 저는 LightHouse의 AI 음성 도우미예요."), id).toBe(true);
+      expect(t, id).toContain(`'${BUTTONS.talk}' 단추를 누르시고, 마이크 허용 창이 뜨면 '허용'을 눌러 천천히 답변해 주세요.`);
+      expect(t.includes("띵"), id).toBe(false);
+    }
+    expect(text("guideRealtimeVoiceName")).toContain("이 대화는 서비스 개선을 위해 글자로 저장돼요. 성함을 말씀해 주시겠어요?");
+    expect(text("guideRealtimeVoice").includes("성함")).toBe(false);
   });
 
   it("guideFirstVoice는 링키지랩 예시 두 문장으로 시작하고 '말하기'가 든다", () => {
@@ -134,7 +148,9 @@ describe("문구가 실제 동작과 맞다", () => {
   });
 
   it("마친 뒤 접수 안내는 없는 [요청 목록 보기] 단추를 가리키지 않는다(A9·A37)", () => {
-    expect(text("registered")).toContain(BUTTONS.list);
+    // 접수 안내를 다 읽으면 화면이 요청 목록으로 옮겨 가므로 단추 대신 이동을 알린다(2026-11-30 이용자 요청).
+    expect(text("registered")).not.toContain(BUTTONS.list);
+    expect(text("registered")).toContain("요청 목록 화면으로 이동할게요");
     expect(text("registeredEnded")).not.toContain(BUTTONS.list);
     expect(script("registeredEnded", { n: 4 })).toContain("접수 번호는 4번이에요");
   });

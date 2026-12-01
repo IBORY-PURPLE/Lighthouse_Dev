@@ -440,16 +440,16 @@ describe("liveConfig 스위치(7.1절)", () => {
     expect(c.LIVE_REALTIME_MODEL_DEFAULT).toBe("gpt-realtime-2.1");
     expect(c.LIVE_VOICE).toBe("marin");
     expect(c.LIVE_WARN_BEFORE_SEC).toBe(60);
-    expect(c.LIVE_MAX_TURNS).toBe(30);
+    expect(c.LIVE_MAX_TURNS).toBe(200);
     expect(c.LIVE_CHAT_DAILY_CAP).toBe(600);
 
-    expect(c.liveMaxSessionSec()).toBe(270);
+    expect(c.liveMaxSessionSec()).toBe(600);
     vi.stubEnv("LIVE_MAX_SESSION_SEC", "1000");
-    expect(c.liveMaxSessionSec()).toBe(280);
+    expect(c.liveMaxSessionSec()).toBe(600);
     vi.stubEnv("LIVE_MAX_SESSION_SEC", "10");
     expect(c.liveMaxSessionSec()).toBe(60);
     vi.stubEnv("LIVE_MAX_SESSION_SEC", "abc");
-    expect(c.liveMaxSessionSec()).toBe(270);
+    expect(c.liveMaxSessionSec()).toBe(600);
     vi.stubEnv("LIVE_MAX_SESSION_SEC", "120");
     expect(c.liveMaxSessionSec()).toBe(120);
 
@@ -525,7 +525,7 @@ describe("GET /api/live/config", () => {
       enabled: true,
       realtime: false,
       reason: "disabled",
-      maxSessionSec: 270,
+      maxSessionSec: 600,
       warnBeforeSec: 60,
     });
   });

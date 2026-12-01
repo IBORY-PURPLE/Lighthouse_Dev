@@ -73,6 +73,17 @@ describe("'다음' 말 판정", () => {
     expect(splitNext("배터리가 오래 가면 좋겠어요 다음 단계")).toEqual({ content: "배터리가 오래 가면 좋겠어요", next: true });
     expect(splitNext("다음 단계")).toEqual({ content: "", next: true });
   });
+  it("받아 적기가 '다음'을 잘못 적은 말(마음, 아 음 등)도 넘어가자는 말이다(2026-11-30 실기기 기록)", () => {
+    for (const t of ["마음.", "아 음.", "마음, 마음.", "다움", "따음", "타음", "마음 단계"]) {
+      expect(splitNext(t).next, t).toBe(true);
+    }
+    expect(splitNext("최근 검정색 예산은 150만 원 이내 마음")).toEqual({ content: "최근 검정색 예산은 150만 원 이내", next: true });
+  });
+  it("'마음'이 들어간 내용은 넘기지 않는다", () => {
+    for (const t of ["마음에 드는 색이요", "마음에 들어요", "마음이 편한 의자"]) {
+      expect(splitNext(t).next, t).toBe(false);
+    }
+  });
   it("가운데나 앞에 있는 '다음'은 내용이다", () => {
     expect(splitNext("다음 달에 나오는 모델")).toEqual({ content: "다음 달에 나오는 모델", next: false });
     expect(splitNext("무선 이어폰")).toEqual({ content: "무선 이어폰", next: false });

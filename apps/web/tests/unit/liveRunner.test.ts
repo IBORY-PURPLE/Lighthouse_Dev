@@ -96,6 +96,13 @@ class FakeEngine implements LiveEngine {
     this.toolResults.push({ callId, output, respond });
   }
   setRate(rate: "slow" | "normal" | "fast") { this.calls.push(`rate:${rate}`); }
+  attached: MediaStream[] = [];
+  attachOk = true;
+  attachMic(stream: MediaStream) {
+    this.calls.push("attachMic");
+    this.attached.push(stream);
+    return Promise.resolve(this.attachOk);
+  }
   close() { this.closed += 1; }
   on(l: (e: EngineEvent) => void) {
     this.listener = l;
@@ -143,7 +150,7 @@ interface Harness {
   state(): LiveState;
 }
 
-function harness(opts: { tts?: boolean; instantSpeak?: boolean; recordThrows?: boolean } = {}): Harness {
+function harness(opts: { tts?: boolean; instantSpeak?: boolean; recordThrows?: boolean; remoteVoice?: boolean } = {}): Harness {
   const timers = makeTimers();
   const engines: FakeEngine[] = [];
   const calls: string[] = [];
@@ -208,7 +215,7 @@ function harness(opts: { tts?: boolean; instantSpeak?: boolean; recordThrows?: b
     },
   };
   const initial = createInitialLive({
-    cid: "cid-1", visit: "first", tts: opts.tts ?? true, speechAvailable: true,
+    cid: "cid-1", visit: "first", tts: opts.tts ?? true, speechAvailable: true, remoteVoice: opts.remoteVoice,
   });
   const runner = createLiveRunner(deps, initial);
   return {
@@ -717,5 +724,68 @@ describe("실행기: 대화 기록용 record(대화 로그)", () => {
     h.finishSpeak();
     h.engines[0].emit({ type: "READY", engine: "fallback", inputMode: "voice" });
     expect(h.state().phase).toBe("listening");     // 다음 사건도 처리된다
+  });
+});
+
+describe("마이크 없이 먼저 연결하는 Realtime(2026-11-30)", () => {
+  it("첫 시작은 마이크를 청하지 않고 deferMic로 연결하고, '말하기'를 누르면 마이크를 받아 엔진에 붙인 뒤 차례를 연다", async () => {
+    const h = harness({ remoteVoice: true });
+    h.runner.dispatch({ type: "START" });
+    await flush();
+    expect(h.streamRequests).toHaveLength(0);
+    const engine = h.engines[0];
+    expect(engine.kind).toBe("realtime");
+    expect(engine.ctx?.deferMic).toBe(true);
+    expect(engine.ctx?.stream).toBeUndefined();
+
+    engine.emit({ type: "READY", engine: "realtime", inputMode: "voice" });
+    expect(h.state().phase).toBe("guiding");
+    // 원격 목소리가 없는 가짜 엔진이라 기기 읽기로 대신 읽는다. 다 읽어도 차례를 저절로 열지 않는다.
+    h.finishSpeak();
+    expect(h.state().phase).toBe("listening");
+    expect(h.state().mic).toBe("off");
+    expect(engine.calls).not.toContain("listen");
+
+    h.runner.dispatch({ type: "MAIN_BUTTON" });
+    expect(h.streamRequests).toHaveLength(1);
+    const { stream } = fakeStream();
+    h.streamRequests[0](stream);
+    await flush();
+    expect(engine.attached).toEqual([stream]);
+    expect(h.state().micDeferred).toBe(false);
+    expect(h.state().mic).toBe("on");
+    await h.timers.advance(5_000);
+    expect(engine.calls).toContain("listen");
+  });
+
+  it("마이크를 거절하면 글자 입력으로 바꾸고 이유를 읽는다", async () => {
+    const h = harness({ remoteVoice: true });
+    h.runner.dispatch({ type: "START" });
+    await flush();
+    const engine = h.engines[0];
+    engine.emit({ type: "READY", engine: "realtime", inputMode: "voice" });
+    h.finishSpeak();
+    h.runner.dispatch({ type: "MAIN_BUTTON" });
+    h.streamRequests[0](undefined);
+    await flush();
+    expect(h.state().inputMode).toBe("text");
+    expect(h.spoken.at(-1)?.id).toBe("micDenied");
+    expect(engine.attached).toHaveLength(0);
+  });
+
+  it("엔진이 마이크를 붙이지 못하면 받은 마이크를 놓고 거절과 같이 처리한다", async () => {
+    const h = harness({ remoteVoice: true });
+    h.runner.dispatch({ type: "START" });
+    await flush();
+    const engine = h.engines[0];
+    engine.attachOk = false;
+    engine.emit({ type: "READY", engine: "realtime", inputMode: "voice" });
+    h.finishSpeak();
+    h.runner.dispatch({ type: "MAIN_BUTTON" });
+    const { stream, track } = fakeStream();
+    h.streamRequests[0](stream);
+    await flush();
+    expect(track.stopped).toBe(1);
+    expect(h.state().inputMode).toBe("text");
   });
 });

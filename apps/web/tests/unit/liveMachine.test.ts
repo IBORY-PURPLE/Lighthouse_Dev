@@ -182,14 +182,22 @@ describe("연결(guiding → connecting)", () => {
     expect(ofType(r.effects, "OPEN_TURN")[0]).toEqual({ type: "OPEN_TURN", earcon: "turn", settle: false, keep: false });
     expect(timerCleared(r.effects, "connect")).toBe(true);
   });
-  it("fallback 시작에서는 ANNOUNCE status가 나오지 않고, 연결이 1.5초를 넘길 때만 알린다", () => {
+  it("fallback 시작에서는 ANNOUNCE status가 나오지 않고, 연결이 1.5초를 넘길 때만 기다림 신호음을 낸다(낭독기 알림 없음)", () => {
     const c = atConnecting();
     expect(types(c.effects)).not.toContain("ANNOUNCE");
     expect(timerSet(c.effects, "connectSay")?.ms).toBe(1_500);
     const r = run(c.state, timer("connectSay"));
-    expect(r.effects).toEqual([{ type: "ANNOUNCE", channel: "status", text: "연결하고 있어요" }]);
+    expect(r.effects).toEqual([{ type: "EARCON", name: "wait" }]);
     const ready = atListening();
     expect(types(ready.effects)).not.toContain("ANNOUNCE");
+  });
+  it("Realtime 연결이 1.5초를 넘겨도 낭독기 알림을 내지 않는다(대기 펄스가 이미 울린다, VoiceOver와 AI 목소리 겹침 방지)", () => {
+    const c = atConnecting({}, true);
+    const m = run(c.state, { type: "MIC_READY" });
+    expect(m.effects).toContainEqual({ type: "WAIT_PULSE", on: true });
+    const r = run(m.state, timer("connectSay"));
+    expect(r.state.phase).toBe("connecting");
+    expect(r.effects).toEqual([]);
   });
   it("connectSay는 읽는 중이면 알리지 않는다", () => {
     const c = atConnecting();
@@ -1005,6 +1013,15 @@ describe("confirming", () => {
     // 엔진이 스스로 끝낸 차례가 아닌 듣기 닫기는 접수 표가 따로 낸다
     expect(r.effects).toContainEqual({ type: "ENGINE_CANCEL_LISTEN", discard: false });
   });
+  it("'어, 그렇게 보내줄래?'·'어 이렇게 보내죠'는 요약을 다시 읽지 않고 바로 REGISTER(2026-12-01 실기기)", () => {
+    for (const text of ["어, 그렇게 보내줄래?", "어 이렇게 보내죠."]) {
+      const r = run(atConfirming().state, { type: "USER_TURN_END", text, transcribed: true });
+      expect(r.state.phase, text).toBe("registering");
+      expect(types(r.effects), text).toContain("REGISTER");
+      expect(types(r.effects), text).not.toContain("ENGINE_RESPOND");
+      expect(spoken(r.effects), text).not.toContain("confirmRetell");
+    }
+  });
   it("'네?'는 접수 없이 confirmAgain", () => {
     const r = run(atConfirming().state, { type: "USER_TURN_END", text: "네?", transcribed: true });
     expect(r.state.phase).toBe("confirming");
@@ -1523,35 +1540,27 @@ describe("ended", () => {
     const e = run(atThinking().state, { type: "EXIT" });
     expect(run(e.state, { type: "EXIT" }).effects).toEqual([]);
   });
-  it("Realtime 세션 한도: 재연결 1회 뒤 ended, fallback으로 이어서 한다", () => {
+  it("Realtime 세션 한도(10분): 다시 연결하지 않고 ended, fallback으로 이어서 한다", () => {
     const l = atRealtimeListening();
-    const first = run(l.state, { type: "LISTEN_STARTED", late: false }, { type: "LOST", reason: "session_limit" });
-    expect(first.state.phase).toBe("connecting");
-    expect(first.state.reconnects).toBe(1);
-    expect(first.state.engineReady).toBe(false);
-    expect(spoken(first.effects)).toEqual(["sessionRenewed"]);
-    expect(first.effects).toContainEqual({ type: "ENGINE_CLOSE" });
-    expect(first.effects).toContainEqual({ type: "ENGINE_START", kind: "realtime" });
-    expect(first.state.resumeTo).toBe("listening");
-    const ready = run(first.state, { type: "MIC_READY" }, { type: "READY", engine: "realtime", inputMode: "voice" });
-    expect(ready.state.phase).toBe("connecting");   // 읽는 중이라 기다린다
-    const again = run(ready.state, speakEnd(ready.state), { type: "LISTEN_STARTED", late: false }, { type: "LOST", reason: "session_limit" });
-    expect(again.state.phase).toBe("ended");
-    expect(again.state.fallbackOnly).toBe(true);
-    expect(spoken(again.effects.slice(-12))).toEqual(["sessionOver"]);
-    const cont = run(again.state, { type: "CONTINUE" });
+    const over = run(l.state, { type: "LISTEN_STARTED", late: false }, { type: "LOST", reason: "session_limit" });
+    expect(over.state.phase).toBe("ended");
+    expect(over.state.reconnects).toBe(0);
+    expect(over.state.fallbackOnly).toBe(true);
+    expect(spoken(over.effects.slice(-12))).toEqual(["sessionOver"]);
+    expect(over.effects).not.toContainEqual({ type: "ENGINE_START", kind: "realtime" });
+    const cont = run(over.state, { type: "CONTINUE" });
     expect(cont.effects).toContainEqual({ type: "ENGINE_START", kind: "fallback" });
   });
-  it("confirming에서 세션이 갱신되면 연결 뒤 확인 문장을 다시 읽는다", () => {
+  it("confirming에서 세션 한도가 오면 모은 내용은 남긴 채 끝난다", () => {
     const l = atRealtimeListening();
     const t = run(l.state, { type: "LISTEN_STARTED", late: false }, { type: "USER_TURN_END", text: "전기밥솥", transcribed: true });
     const c = run(t.state, { type: "INTENT", kind: "confirm", slots: SLOTS, callId: "c" }, { type: "REPLY_END" });
     const conf = run(c.state, speakEnd(c.state));
-    const lost = run(conf.state, { type: "LOST", reason: "session_limit" });
-    expect(lost.state.resumeTo).toBe("confirming");
-    const back = run(lost.state, speakEnd(lost.state), { type: "MIC_READY" }, { type: "READY", engine: "realtime", inputMode: "voice" });
-    expect(back.state.phase).toBe("speaking");
-    expect(back.state.pendingConfirm).toBe(true);
+    const over = run(conf.state, { type: "LOST", reason: "session_limit" });
+    expect(over.state.phase).toBe("ended");
+    expect(over.state.draft).toEqual(conf.state.draft);
+    expect(over.state.awaitingConsent).toBe(false);
+    expect(run(over.state, { type: "CONTINUE" }).effects).toContainEqual({ type: "ENGINE_START", kind: "fallback" });
   });
   it("Realtime의 그 밖의 LOST는 fallback으로 바꾸고 답을 기다리던 이용자 칸을 뺀다", () => {
     const l = atRealtimeListening();
@@ -1658,13 +1667,13 @@ describe("HELP, REPEAT, RATE, SESSION_WARN", () => {
   it("SESSION_WARN: 듣는 중이면 읽고, 그 밖의 활성 상태는 다음 차례 열기 전에 읽는다", () => {
     const a = atArmed();
     const r = run(a.state, { type: "SESSION_WARN" });
-    expect(spoken(r.effects)).toEqual(["sessionWarn"]);
+    expect(spoken(r.effects)).toEqual(["sessionWarnLast"]);
     const th = run(atThinking().state, { type: "SESSION_WARN" });
     expect(th.state.sessionWarnPending).toBe(true);
     expect(th.effects).toEqual([]);
     const sp = run(th.state, { type: "TURN_RESULT", reply: "무엇이 궁금하세요?", status: "asking", slots: SLOTS });
     const open = run(sp.state, speakEnd(sp.state));
-    expect(spoken(open.effects)).toEqual(["sessionWarn"]);
+    expect(spoken(open.effects)).toEqual(["sessionWarnLast"]);
     expect(types(open.effects)).not.toContain("OPEN_TURN");
     expect(open.state.sessionWarnPending).toBe(false);
     const after = run(open.state, speakEnd(open.state));
@@ -1996,14 +2005,13 @@ describe("글자 모드 끼어들기와 받지 못한 입력(A8·A18)", () => {
 });
 
 describe("대본 문구가 가리키는 것(A10·A27·A40)", () => {
-  it("이미 한 번 다시 연결했으면 세션 예고는 '잠시 멈춘다'고 알린다. 처음 예고는 그대로", () => {
-    expect(spoken(run(atArmed().state, { type: "SESSION_WARN" }).effects)).toEqual(["sessionWarn"]);
-    const second = { ...atArmed().state, reconnects: 1 };
-    const r = run(second, { type: "SESSION_WARN" });
+  it("다시 연결하지 않으므로 첫 세션 예고부터 '잠시 멈춘다'고 알리고 '이어 갈게요'라고 하지 않는다", () => {
+    const r = run(atArmed().state, { type: "SESSION_WARN" });
     expect(spoken(r.effects)).toEqual(["sessionWarnLast"]);
     expect(script("sessionWarnLast")).toContain(`'${BUTTONS.continueTalk}'`);
+    expect(script("sessionWarnLast")).not.toContain("이어 갈게요");
     // 기다렸다 읽는 예고도 같은 대본이다
-    const th = run({ ...atThinking().state, reconnects: 1 }, { type: "SESSION_WARN" });
+    const th = run(atThinking().state, { type: "SESSION_WARN" });
     const ai = run(th.state, { type: "TURN_RESULT", reply: "어떤 정보가 궁금하세요?", status: "asking", slots: SLOTS });
     const end = run(ai.state, speakEnd(ai.state));
     expect(spoken(end.effects)).toEqual(["sessionWarnLast"]);

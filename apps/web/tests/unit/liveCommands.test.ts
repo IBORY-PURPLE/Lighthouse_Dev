@@ -8,10 +8,46 @@ import {
   isDecline,
   isPlausibleConsent,
   isScreenReaderEcho,
+  isSendRequest,
   matchLocalCommand,
   normalizeSpeech,
 } from "@/lib/liveCommands";
 import { toDraft } from "@/lib/liveText";
+
+describe("동의 판정: 글 끝의 '다음'(2026-11-30 실기기 기록)", () => {
+  it("동의 말 끝에 '다음'이 붙어도 동의다", () => {
+    for (const t of ["네, 좋. 다음.", "네 좋아요 다음", "보내줘 다음", "네, 보내 주세요. 다음으로 넘어가 주세요"]) {
+      expect(isClearConsent(t), t).toBe(true);
+      expect(isPlausibleConsent(t), t).toBe(true);
+    }
+  });
+
+  it("'다음'만 있거나 고치는 말 끝에 붙으면 동의가 아니다", () => {
+    for (const t of ["다음", "다음.", "아니요 다음", "색 바꿔 줘 다음"]) {
+      expect(isClearConsent(t), t).toBe(false);
+      expect(isPlausibleConsent(t), t).toBe(false);
+    }
+  });
+});
+
+describe("동의 판정: 보내 달라는 여러 말씨(2026-12-01 실기기 기록)", () => {
+  it("'보내죠', '보내줄래?', '이렇게' 같은 말씨도 바로 보내는 동의다", () => {
+    for (const t of ["어 이렇게 보내죠.", "어, 그렇게 보내줄래?", "그렇게 보내 줄래요?", "보내 주시겠어요?", "이걸로 보내줘", "네 보내도 돼요", "응 보내자", "등록해 줄래?"]) {
+      expect(isClearConsent(t), t).toBe(true);
+      expect(isPlausibleConsent(t), t).toBe(true);
+      expect(isSendRequest(t) || !hasQuestion(t), t).toBe(true);
+    }
+  });
+
+  it("되묻는 물음과 고치는 말은 여전히 동의가 아니다", () => {
+    for (const t of ["보낼까요?", "보내?", "네?", "이렇게 보내면 돼?", "보내줄래? 아니 잠깐", "색 바꿔서 보내줄래?", "보내지 마"]) {
+      expect(isClearConsent(t), t).toBe(false);
+      expect(isPlausibleConsent(t), t).toBe(false);
+    }
+    expect(isSendRequest("보낼까요?")).toBe(false);
+    expect(isSendRequest("네?")).toBe(false);
+  });
+});
 
 // 단추 이름 표, 말 명령, 동의·메아리 판정(설계서 8.3~8.4절).
 describe("BUTTONS", () => {

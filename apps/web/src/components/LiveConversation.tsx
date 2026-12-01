@@ -9,6 +9,7 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  Fragment,
   type FormEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
@@ -37,7 +38,7 @@ import { createLiveRunner, type LiveCaption, type LiveRunner } from "@/lib/liveR
 import { errorScriptFor, readVisits, script } from "@/lib/liveScripts";
 import { createLiveSpeaker } from "@/lib/liveSpeaker";
 import { decodeAiTurn } from "@/lib/liveText";
-import { createWakeLock, newConversationId, runStartClick, setAudioSession } from "@/lib/liveUnlock";
+import { createWakeLock, newConversationId, runStartClick, setAudioSession, unlockMediaElement } from "@/lib/liveUnlock";
 import { getSpeechRecognitionCtor } from "@/lib/speech";
 import styles from "@/app/live/live.module.css";
 
@@ -46,9 +47,6 @@ const CONTROLS = "button,a,input,textarea,select,label,summary";
 
 /** 제목 바로 뒤에 늘 보이는 소개 글. 대화 중에도 바뀌지 않는다(화면 낭독기가 바뀐 글을 다시 읽지 않게). */
 const LIVE_INTRO = "사고 싶은 제품의 혜택과 정보를 대신 찾아 드리는 음성 도우미예요.";
-/** 화면에 들어오면 화면 낭독기가 한 번 읽는 알림. 브라우저는 첫 누름 전에 소리를 내지 못해 기기 목소리로는 읽지 않는다. */
-const LIVE_INTRO_ALERT = `${LIVE_INTRO} ${BUTTONS.start} 단추를 누르면 시작해요.`;
-const LIVE_INTRO_DELAY_MS = 700;
 
 // ---------------------------------------------------------------- 상태 저장소(실행기를 화면에 잇는다)
 
@@ -207,6 +205,9 @@ function headlineOf(s: LiveState, caption: LiveCaption): string {
     case "listening":
       if (text) return `아래 '${BUTTONS.textInput}' 칸에 쓰고 '${BUTTONS.sendText}' 단추를 누르세요.`;
       if (s.mic === "held") return "단추를 찾는 동안 잠시 듣기를 멈췄어요.";
+      // 첫 안내 뒤 마이크를 아직 받지 않았다. '말하기'를 눌러야 허용 창이 뜨고 듣기가 시작된다.
+      if (s.micAsking) return "마이크 허용 창이 뜨면 '허용'을 눌러 주세요.";
+      if (s.micDeferred) return `'${BUTTONS.talk}' 단추를 누르고 말씀해 주세요.`;
       // 마이크가 닫혀 있거나 앱이 말하는 동안에는 '말씀하세요'라고 보이지 않는다. 띵 소리가 나야 듣는다.
       if (s.speaking !== null) {
         return s.speaking === "repeat" && s.lastReply !== "" ? s.lastReply : "안내를 들려 드리고 있어요. 띵 소리가 나면 말씀하세요.";
@@ -255,7 +256,7 @@ interface Ctx {
  * 접수 뒤의 [요청 목록 보기] 링크(답을 들으러 가는 유일한 길), 작은 '기록 중' 표시(QA 진행자 확인용).
  * full이 참이면 예전 화면 전체를 그린다(화면 시험과 진행자 점검용).
  */
-export function LiveConversation({ full = false, remoteVoice = false }: { full?: boolean; remoteVoice?: boolean }) {
+export function LiveConversation({ full = false, remoteVoice = false, askName = false }: { full?: boolean; remoteVoice?: boolean; askName?: boolean }) {
   const router = useRouter();
   const [store] = useState(createStore);
   const state = useSyncExternalStore(store.subscribe, store.getState, store.getServerState);
@@ -272,9 +273,10 @@ export function LiveConversation({ full = false, remoteVoice = false }: { full?:
     guideOpenRef.current = open;
     setGuideOpen(open);
   }, []);
-  /** 처음 상태에서 소개 알림을 띄울 때가 됐는가. */
-  const [introReady, setIntroReady] = useState(false);
   const goHomeRef = useRef(false);            // 말로 끝낸 뒤 마침 안내를 읽는 중인가
+  const goListRef = useRef(false);            // 접수 안내를 읽는 중인가(다 읽으면 요청 목록으로 간다)
+  /** Realtime 목소리를 내는 소리 요소. 시작 click 안에서 열어 두고 엔진마다 다시 쓴다(마이크 없이 첫 안내를 읽으려고). */
+  const voiceElRef = useRef<HTMLAudioElement | null>(null);
   /** 서버가 대화 기록을 받았다고 한 뒤의 표시(진행자 확인용). null이면 그리지 않는다. */
   const [logMark, setLogMark] = useState<{ label: string } | null>(null);
 
@@ -301,6 +303,11 @@ export function LiveConversation({ full = false, remoteVoice = false }: { full?:
       pushed: pushedRef.current,
       pushState: () => window.history.pushState({ live: true }, ""),
       earcons: ctx.earcons,
+      unlockVoice: () => {
+        const el = voiceElRef.current ?? document.createElement("audio");
+        voiceElRef.current = el;
+        unlockMediaElement(el);
+      },
       setAudioSession,
       dispatchStart: () => ctx.runner.dispatch(event),
     });
@@ -416,7 +423,15 @@ export function LiveConversation({ full = false, remoteVoice = false }: { full?:
 
     const runner = createLiveRunner(
       {
-        createEngine: (kind: EngineKind) => (kind === "realtime" ? createRealtimeEngine() : createFallbackEngine(win)),
+        createEngine: (kind: EngineKind) => (kind === "realtime"
+          ? createRealtimeEngine({
+            createAudio: () => {
+              const el = voiceElRef.current ?? doc.createElement("audio");
+              voiceElRef.current = el;
+              return el;
+            },
+          })
+          : createFallbackEngine(win)),
         speaker,
         earcons,
         timers: {
@@ -460,6 +475,7 @@ export function LiveConversation({ full = false, remoteVoice = false }: { full?:
         tts: speaker.available,
         speechAvailable: getSpeechRecognitionCtor(win) !== null,
         remoteVoice,
+        askName,
       }),
     );
     ctxRef.current = { runner, earcons };
@@ -545,13 +561,7 @@ export function LiveConversation({ full = false, remoteVoice = false }: { full?:
       liveLog.dispose();
       runner.dispose();
     };
-  }, [store, activateMain, exitNow, remoteVoice]);
-
-  // 들어오면 화면 낭독기가 소개를 한 번 읽는다. 알림 칸은 화면이 뜬 뒤에 글이 들어와야 읽히므로 잠깐 뒤에 채운다.
-  useEffect(() => {
-    const timer = window.setTimeout(() => setIntroReady(true), LIVE_INTRO_DELAY_MS);
-    return () => window.clearTimeout(timer);
-  }, []);
+  }, [store, activateMain, exitNow, remoteVoice, askName]);
 
   // 말로 끝냈으면("끝내기") 마침 안내를 다 읽은 뒤 상품 요청 화면(/request)으로 옮겨 간다(2026-12-01 이용자 요청).
   // 전에는 /live 처음 상태(대화 시작)로 돌아갔다. 끝난 대화 화면은 뒤로 가기 기록에 남기지 않는다.
@@ -568,6 +578,22 @@ export function LiveConversation({ full = false, remoteVoice = false }: { full?:
     goHomeRef.current = false;
     window.location.replace("/request");
   }, [state.phase, state.speaking]);
+
+  // 접수되면 접수 안내를 다 읽은 뒤 요청 목록 화면(/?request=)으로 옮겨 간다(2026-11-30 이용자 요청).
+  useEffect(() => {
+    if (state.phase !== "done" || state.requestId === null) {
+      goListRef.current = false;
+      return;
+    }
+    if (state.speaking !== null) {
+      if (state.speaking === "registered" || state.speaking === "registeredLate") goListRef.current = true;
+      return;
+    }
+    if (!goListRef.current) return;
+    goListRef.current = false;
+    // 목록(/)은 정적 페이지로 다시 쓰는 주소라 전체 이동을 한다. 끝난 대화 화면은 뒤로 가기 기록에 남기지 않는다.
+    window.location.replace(`/?request=${encodeURIComponent(state.requestId)}`);
+  }, [state.phase, state.speaking, state.requestId]);
 
   /** ? 단추: 말 명령 안내를 열고 닫는다. 대화 중에 열면 대화를 멈춘다(낭독기가 읽는 명령 낱말이 마이크로 들어가지 않게). */
   const toggleGuide = () => {
@@ -765,8 +791,8 @@ export function LiveConversation({ full = false, remoteVoice = false }: { full?:
         if (!(e.target instanceof Element && e.target.closest("textarea,input"))) e.preventDefault();
       }}
     >
-      {/* 제목은 메인 단추만 남긴 화면에서도 낭독기용으로 둔다(화면에는 보이지 않는다). */}
-      <h1 className={full ? styles.title : styles.srOnly}>음성 도우미</h1>
+      {/* 메인 단추만 남긴 화면에는 제목을 두지 않는다. 숨은 제목을 VoiceOver가 먼저 읽어 첫 안내와 겹쳤다(2026-11-30 이용자 요청). 탭 제목은 그대로 '음성 도우미 - LightHouse'다. */}
+      {full ? <h1 className={styles.title}>음성 도우미</h1> : null}
       {full ? (
         <>
           <p className={styles.intro}>{LIVE_INTRO}</p>
@@ -783,7 +809,8 @@ export function LiveConversation({ full = false, remoteVoice = false }: { full?:
         ref={mainRef}
         type="button"
         className={styles.main}
-        aria-disabled={spec.disabled ? "true" : undefined}
+        // aria-disabled를 쓰지 않는다: 붙였다 뗄 때마다 VoiceOver가 단추를 다시 읽어 AI 목소리와 겹친다. 눌림은 activateMain이 거른다.
+        data-live-main-disabled={spec.disabled ? "" : undefined}
         onClick={onMainClick}
       >
         {/* 음성 모션(오브). 장식이라 낭독기에는 숨긴다. 단추 이름은 뒤의 글자다. */}
@@ -846,6 +873,7 @@ export function LiveConversation({ full = false, remoteVoice = false }: { full?:
           <dl>
             {draft.product ? (<><dt>제품</dt><dd>{draft.product}</dd></>) : null}
             {draft.info ? (<><dt>알고 싶은 정보</dt><dd>{draft.info}</dd></>) : null}
+            {(draft.conditions ?? []).map((c) => (<Fragment key={c.label}><dt>{c.label}</dt><dd>{c.answer}</dd></Fragment>))}
             {draft.options ? (<><dt>옵션</dt><dd>{draft.options}</dd></>) : null}
             {draft.budget ? (<><dt>예산</dt><dd>{draft.budget}</dd></>) : null}
           </dl>
@@ -931,7 +959,7 @@ export function LiveConversation({ full = false, remoteVoice = false }: { full?:
 
       <div className={styles.srOnly}>
         <StatusRegion quiet message={statusText} />
-        <p role="alert">{alertText !== "" ? alertText : state.phase === "idle" && introReady ? LIVE_INTRO_ALERT : ""}</p>
+        <p role="alert">{alertText}</p>
       </div>
     </main>
   );

@@ -28,6 +28,9 @@ import { readLimitedText } from "@/lib/readLimited";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 // 예약 끊기(응답 뒤 세션 상한 + 10초 잠들기) 때문이다. 운영에서 켜기 전 H11.
+// 세션 상한(600초)이 이 값보다 길어, Vercel에서는 예약 끊기가 돌기 전에 함수가 끝난다. 요금제 한도를 확인하기 전에는 올리지 않는다
+// (Hobby의 최대가 300초라 더 크게 적으면 배포가 실패할 수 있다). 로컬 서버(next start)에는 이 제한이 없다.
+// Vercel에서 10분을 막는 것은 화면의 타이머(hangup)와 다음 통화 때의 sweepCalls다.
 export const maxDuration = 300;
 
 const MAX_BODY_BYTES = 16_384;

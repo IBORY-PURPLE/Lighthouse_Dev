@@ -25,8 +25,11 @@ export function realtimeGate(): RealtimeGate {
 export const LIVE_REALTIME_MODEL_DEFAULT = "gpt-realtime-2.1";
 export const LIVE_VOICE = "marin";
 export const LIVE_WARN_BEFORE_SEC = 60;
-/** 한 통화에서 보낼 수 있는 response.create 수. */
-export const LIVE_MAX_TURNS = 30;
+/**
+ * 한 통화에서 보낼 수 있는 response.create 수. 대화를 끊는 상한이 아니라 반복 호출이 새는 것을 막는 안전장치다.
+ * 2026-11-30 이용자 결정으로 30에서 올렸다: 10분 통화에서는 닿지 않는 값이다.
+ */
+export const LIVE_MAX_TURNS = 200;
 /** 글자 대화 하루 턴 상한(인스턴스별). */
 export const LIVE_CHAT_DAILY_CAP = 600;
 
@@ -37,9 +40,9 @@ function intEnv(name: string, fallback: number, min: number, max: number): numbe
   return Math.min(max, Math.max(min, Number(raw)));
 }
 
-/** LIVE_MAX_SESSION_SEC, 기본 270, 60~280으로 자른다. */
+/** LIVE_MAX_SESSION_SEC, 기본 600(10분), 60~600으로 자른다. 2026-11-30 이용자 결정. */
 export function liveMaxSessionSec(): number {
-  return intEnv("LIVE_MAX_SESSION_SEC", 270, 60, 280);
+  return intEnv("LIVE_MAX_SESSION_SEC", 600, 60, 600);
 }
 
 /**
