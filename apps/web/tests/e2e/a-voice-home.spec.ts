@@ -185,6 +185,49 @@ test.describe("/ 이용자 홈과 요청 목록", () => {
     await context.close();
   });
 
+  test("조건별 줄이 있는 봉사자 응답은 줄을 먼저, 맨 아래에 리뷰 문단을 보이고 겹치는 칸은 숨긴다", async ({ page }) => {
+    const paragraph = "가벼운 헤드셋을 직접 써 본 봉사자의 리뷰예요. 오래 써도 편했다고 해요. 최신 판매 정보는 쇼핑몰에서 직접 확인해 주세요.";
+    const completed = {
+      requestId: "55555555-5555-4555-8555-555555555555",
+      product: "헤드셋",
+      status: "done",
+      queueNumber: 5,
+      review: `요청 상품: 소니 WH-CH720N\n예산: 가격은 쇼핑몰에서 직접 확인해 주세요.\n원하는 브랜드: 봉사자가 고른 제품은 소니예요.\n\n${paragraph}`,
+      sentAt: "2026-12-01T03:00:00Z",
+    };
+    await page.route("**/api/requests", route => route.fulfill({ json: { items: [completed], complete: true } }));
+    await page.route("**/api/requests/*?view=details", route => route.fulfill({
+      json: {
+        ...completed,
+        buyer: {
+          reviewInfo: {
+            model: "소니 WH-CH720N",
+            purchase: "구매 인증됨",
+            experience: "무게가 가벼워요.",
+            research: [{ label: "같이 고민한 제품", value: "XM5" }],
+            sources: [],
+          },
+        },
+      },
+    }));
+    await page.goto("/");
+    await page.getByRole("button", { name: "내 구매 요청 목록" }).click();
+    await page.getByRole("article", { name: completed.product }).getByRole("button", { name: "봉사자 응답 확인하기" }).click();
+    await expect(page.getByRole("heading", { name: "요청 조건별 확인" })).toBeFocused();
+    const rows = page.locator("#review-rows-facts .request-fact");
+    await expect(rows).toHaveCount(3);
+    await expect(rows.nth(0)).toContainText("요청 상품");
+    await expect(rows.nth(0)).toContainText("소니 WH-CH720N");
+    await expect(rows.nth(2)).toContainText("원하는 브랜드");
+    await expect(page.locator("#review-text")).toHaveText(paragraph);
+    await expect(page.getByRole("heading", { name: "봉사자 리뷰" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "봉사자의 직접 사용 경험" })).toBeHidden();
+    await expect(page.getByRole("heading", { name: "조사 정보" })).toBeHidden();
+    const results = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze();
+    expect(results.violations).toEqual([]);
+    await page.screenshot({ path: "test-results/b-request-review-rows.png", fullPage: true });
+  });
+
   test("B 목록에서 내 요청사항과 봉사자 응답을 각각 열 수 있다", async ({ page }) => {
     const pending = {
       requestId: "33333333-3333-4333-8333-333333333333",

@@ -50,6 +50,8 @@ export interface RequestText {
   product: string;
   brand: string | null;
   item: string | null;
+  /** 이용자가 고른 상품 상태 조건. 리뷰 줄 "상품 상태 조건"에 쓴다. */
+  condition?: string;
   /** 이용자가 확인한 요약과 질문·답. withNeeds를 켠 호출에서만, 진행 중인 요청에만 채운다. */
   needs?: RequestDetailsView | null;
 }
@@ -63,7 +65,12 @@ export async function requestText(requestId: string, volunteerId: string, withNe
     .getForVolunteer(requestId, volunteerId)
     .catch(() => null);
   if (!found || found.kind !== "ok") return { product: "", brand: null, item: null };
-  const text: RequestText = { product: found.request.product, brand: found.request.brand, item: found.request.item };
+  const text: RequestText = {
+    product: found.request.product,
+    brand: found.request.brand,
+    item: found.request.item,
+    condition: found.request.condition,
+  };
   if (withNeeds) {
     text.needs = found.request.status === "in_progress" ? await readRequestDetails(requestId) : null;
   }

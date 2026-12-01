@@ -179,6 +179,8 @@ export function ResearchConversation({ requestId }: { requestId: string }) {
   const [editing, setEditing] = useState(false);
   const [reviewBusy, setReviewBusy] = useState(false);
   const [reviewReasons, setReviewReasons] = useState<string[]>([]);
+  // 검수를 마친 리뷰의 결과 창(모달). 검수를 마친 순간 열고, [결과 보기]로 다시 연다.
+  const [resultOpen, setResultOpen] = useState(false);
   const [sending, setSending] = useState(false);
   const [releasing, setReleasing] = useState(false);
   /** 혜택 검색이 한 번 끝났다(성공·실패 모두). 카드가 안 와도 질문 7을 계속 보류하지 않으려는 표시. 새 혜택 검색이 시작되면 false. */
@@ -977,6 +979,7 @@ export function ResearchConversation({ requestId }: { requestId: string }) {
       return;
     }
     if (outcome.kind === "ok") {
+      setResultOpen(false);
       updateView((prev) => ({ ...prev, stage: "review", review: outcome.data.review }));
     } else if (leftProgress(outcome)) {
       // 요청 상태를 다시 읽어 화면을 바꾼다.
@@ -1012,6 +1015,7 @@ export function ResearchConversation({ requestId }: { requestId: string }) {
       if (outcome.kind === "ok") {
         updateView((prev) => ({ ...prev, review: { ...prev.review, ...outcome.data.review, text: outcome.data.review.text ?? text } }));
         setEditing(false);
+        setResultOpen(true);
         say(COPY.confirmed);
         // 편집 칸이 사라지고 [보내기]가 그려진 뒤 그리로 초점이 간다(아래 effect).
         focusSend.current = true;
@@ -1397,8 +1401,11 @@ export function ResearchConversation({ requestId }: { requestId: string }) {
                       ref={sendRef}
                       review={view.review}
                       sending={sending}
+                      resultOpen={resultOpen}
+                      onResultOpen={setResultOpen}
                       onEdit={() => {
                         setReviewReasons([]);
+                        setResultOpen(false);
                         setEditing(true);
                       }}
                       onSend={() => void sendFinal()}

@@ -3,8 +3,10 @@ import { failWith, guardResponse, logTail, readJsonBody, type AiLabel } from "@/
 import {
   buildReviewMaterial,
   buildTemplateReview,
-  checkReviewText,
+  checkEditedReview,
+  composeReview,
   reviewKnownMaterial,
+  reviewRowsOf,
   writeReview,
 } from "@/lib/researchReview";
 import { loadSession, notReady, requestText } from "@/lib/researchReviewApi";
@@ -19,7 +21,8 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
-const MAX_BODY_BYTES = 8 * 1024;
+// 줄 10개(줄당 100자)와 문단 800자가 한글이면 약 6KB라 여유를 둔다.
+const MAX_BODY_BYTES = 16 * 1024;
 /** maxDuration(60초) 안에 끝나도록 AI를 끊는다. */
 const AI_DEADLINE_MS = 50_000;
 
@@ -74,22 +77,30 @@ export async function POST(
 
       const source = { view, context: await requestText(id, volunteerId, true) };
       const material = buildReviewMaterial(source);
-      let text: string;
+      // 이용자 요청 조건별 줄(이용자 조건이 없으면 빈 목록이라 옛 한 문단 리뷰).
+      const rows = reviewRowsOf(source.context);
+      const known = reviewKnownMaterial(source);
+      let paragraph: string;
+      let aiRows: Record<string, string> = {};
       let label: AiLabel;
       if (begun.outcome === "capped") {
-        text = buildTemplateReview(material);
+        paragraph = buildTemplateReview(material);
         label = "capped";
         tail = logTail({ kind: "review", ai: "capped", cap: begun.cap });
       } else {
         const written = await writeReview(
           material,
-          reviewKnownMaterial(source),
+          known,
           AbortSignal.any([request.signal, AbortSignal.timeout(AI_DEADLINE_MS)]),
+          rows,
         );
-        text = written.text ?? buildTemplateReview(material);
+        paragraph = written.text ?? buildTemplateReview(material);
+        if (written.text) aiRows = written.rows ?? {};
         label = written.text ? "ok" : "fallback";
         tail = logTail({ kind: "review", ai: label, up: written.text ? null : written.upstream, usage: written.usage });
       }
+
+      const text = composeReview(rows, view, paragraph, aiRows, known);
 
       // AI를 기다리는 동안 칸이 바뀌었으면 옛 칸으로 만든 초안을 저장하지 않는다.
       // 저장소가 읽은 시점의 version을 저장 조건으로 대조한다(원격 함수가 아직 옛 버전이어도 막히도록 한 번 더 읽어 본다).
@@ -133,16 +144,16 @@ export async function PUT(
       const blocked = notReady(loaded.view);
       if (blocked) return failWith(409, blocked.error, "missing" in blocked ? { missing: blocked.missing } : {});
       const source = { view: loaded.view, context: await requestText(id, volunteerId, true) };
-      const trimmed = text.trim();
-      const reasons = checkReviewText(trimmed, reviewKnownMaterial(source), "edit");
-      if (reasons.length > 0) return failWith(422, "review_blocked", { reasons });
+      // 줄이 있으면 줄 이름·순서를 서버 목록과 대조하고 줄마다 검사한다(예산 줄은 서버 문장으로 바꾼다).
+      const checked = checkEditedReview(text, reviewRowsOf(source.context), reviewKnownMaterial(source));
+      if (!checked.ok) return failWith(422, "review_blocked", { reasons: checked.reasons });
 
       const saved = await getResearchStore().setReview({
         requestId: id,
         volunteerId,
         sessionId,
         baseVersion,
-        text: trimmed,
+        text: checked.text,
         status: "confirmed",
       });
       if (saved.outcome === "stale") return failWith(409, "stale", { version: saved.version });
