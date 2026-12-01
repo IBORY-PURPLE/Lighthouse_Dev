@@ -1,6 +1,6 @@
 // /live 안내 문구 대본, 음절 세기, 방문 횟수 읽기·쓰기. 설계서 10절.
 // 단추 이름과 말 명령은 BUTTONS, COMMANDS에서 끼워 넣는다. 모든 대본은 100음절 이하다.
-import { ANSWER_CUE, BUTTONS, COMMANDS, NEXT_WORD, SPEAK_CUE, type LocalCommand } from "@/lib/liveCommands";
+import { ANSWER_CUE, BUTTONS, COMMANDS, EDIT_CUE, NEXT_WORD, SPEAK_CUE, type LocalCommand } from "@/lib/liveCommands";
 import type { InputMode, LiveErrorKind } from "@/lib/liveEngine";
 
 export const LIVE_VISITS_KEY = "lh.live.visits.v1";
@@ -79,10 +79,11 @@ const SCRIPTS = {
   waiting2: "조금 더 걸리고 있어요.",
   editPrompt: "고칠 내용을 말씀해 주세요.",
   editPromptText: `고칠 내용을 ${B.textInput} 칸에 써 주세요.`,
-  confirmAgain: `{summary} 이 내용으로 봉사자에게 보낼까요? ${ANSWER_CUE}`,
+  // 요약 확인 질문 뒤에는 늘 고치는 길을 알린다(2026-12-01 이용자 요청). 앱이 그대로 읽는 대본이라 AI가 빼먹지 못한다.
+  confirmAgain: `{summary} 이 내용으로 봉사자에게 보낼까요? ${EDIT_CUE} ${ANSWER_CUE}`,
   // 단추를 가리키지 않는다. 메인 단추만 남긴 화면에는 [이대로 보내기]가 없다.
   confirmHint: `보내려면 ${q("네")}라고 말씀해 주세요. 요약을 다시 들으려면 ${W.repeat}라고 하세요. 고칠 내용이 있으면 말씀해 주세요.`,
-  confirmRetell: `요약을 다시 들려 드릴게요. {summary} 이 내용으로 봉사자에게 보낼까요? ${ANSWER_CUE}`,
+  confirmRetell: `요약을 다시 들려 드릴게요. {summary} 이 내용으로 봉사자에게 보낼까요? ${EDIT_CUE} ${ANSWER_CUE}`,
   registering: "요청을 봉사자에게 보내고 있어요.",
   registered: `등록됐어요. 접수 번호는 {n}번이에요. 봉사자가 찾아보고 답을 보내면 요청 목록에서 들을 수 있어요. 목록은 ${B.list}, 다른 요청은 ${B.newRequest} 단추를 누르세요.`,
   registeredEnded: `등록됐어요. 접수 번호는 {n}번이에요. 봉사자가 찾아보고 답을 보내면 처음 화면의 요청 목록에서 들을 수 있어요. 다른 요청은 ${B.newRequest} 단추를 누르세요.`,

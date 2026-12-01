@@ -58,7 +58,7 @@ test.describe.configure({ timeout: 120_000 });
 test.use({ serviceWorkers: "block" });
 
 const ANSWERS = ["소니 헤드폰", "노이즈 캔슬링 성능", "검정색이면 좋겠어요"] as const;
-const CONFIRM_RE = /^제품은 .*보낼까요\? 이제 천천히 답변해 주세요\.$/;
+const CONFIRM_RE = /^제품은 .*보낼까요\? 수정을 말하면 수정을 반영할게요\. 이제 천천히 답변해 주세요\.$/;
 const DONE_RE = /^등록됐어요\. 접수 번호는 \d+번이에요/;
 
 // ---------------------------------------------------------------- 준비
