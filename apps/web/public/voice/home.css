@@ -18,8 +18,19 @@
   font-family: Pretendard, "Apple SD Gothic Neo", "Noto Sans KR", system-ui, sans-serif;
 }
 
+/* 화면 낭독기가 가장 먼저 읽는 제목이라 눈에도 보이게 둔다. */
+.home-title {
+  margin: 2.4rem 0 0;
+  color: #19263a;
+  font-size: 1.75rem;
+  font-weight: 800;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+  word-break: keep-all;
+}
+
 .home-lead {
-  margin: 4.4rem 0 1.7rem;
+  margin: 0.6rem 0 1.7rem;
   color: #566780;
   line-height: 1.6;
 }
